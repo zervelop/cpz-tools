@@ -1,0 +1,14 @@
+[Unit]
+Description=usbeth local controller requests
+
+[Socket]
+ListenStream=/run/usbeth.sock
+Accept=yes
+SocketUser=root
+SocketGroup=sudo
+SocketMode=0660
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

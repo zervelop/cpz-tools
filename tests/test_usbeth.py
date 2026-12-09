@@ -1,0 +1,125 @@
+import importlib.util
+import json
+from pathlib import Path
+import socket
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+PROJECT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("usbeth_service", PROJECT/"system/usbeth.py")
+u = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(u)
+
+
+class UsbEth(unittest.TestCase):
+    def request(self, obj):
+        c, s = socket.socketpair()
+        with c, s:
+            c.sendall(json.dumps(obj).encode()+b"\n")
+            return u.request(s, "fixture")
+
+    def test_status_does_not_auth_or_mutate(self):
+        with (patch.object(u,"status",return_value={"enabled":False}),
+              patch.object(u,"authenticate") as auth, patch.object(u,"start") as start):
+            self.assertEqual(self.request({"action":"status"}), {"enabled":False})
+            auth.assert_not_called()
+            start.assert_not_called()
+
+    def test_toggle_verifies_password_and_has_no_extra_arguments(self):
+        with (patch.object(u,"status",return_value={"enabled":True}),
+              patch.object(u,"authenticate") as auth, patch.object(u,"start") as start):
+            with self.assertRaises(u.Problem):
+                self.request({"action":"enable","password":"fixture","interface":"eth0"})
+            auth.assert_not_called()
+            auth.side_effect = u.Problem("wrong password")
+            with self.assertRaises(u.Problem):
+                self.request({"action":"enable","password":"fixture"})
+            start.assert_not_called()
+            auth.side_effect = None
+            self.assertTrue(self.request({"action":"enable","password":"fixture"})["enabled"])
+            start.assert_called_once()
+
+    def test_peer_status_is_for_the_private_link(self):
+        inputs = [{"dst": "172.31.254.1", "state": ["REACHABLE"], "lladdr": "02:ab:cd:ef:00:01"},
+                  {"dst": "172.31.254.1", "state": ["FAILED"], "lladdr": "02:ab:cd:ef:00:01"},
+                  {"dst": "10.0.0.2", "state": ["REACHABLE"], "lladdr": "02:ab:cd:ef:00:01"}]
+        got = u.peers(inputs)
+        self.assertEqual(got, [{"ip":"172.31.254.1","state":"reachable","mac":"02:ab:cd:ef:00:01"}])
+
+    def test_real_hardware_is_never_touched_by_the_fixture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t/"config"/"keyboard").mkdir(parents=True)
+            (t/"udc"/"fixture.usb").mkdir(parents=True)
+            (t/"net").mkdir()
+            foreign = t/"config"/"keyboard"/"UDC"
+            with (patch.object(u,"HUB",t/"hub"),patch.object(u,"UDCS",t/"udc"),
+                  patch.object(u,"CONFIG",t/"config"),patch.object(u,"GADGET",t/"config"/"own"),
+                  patch.object(u,"NET",t/"net"),patch.object(u,"RUN",t),
+                  patch.object(u,"create_firewall") as fw,patch.object(u,"build") as build):
+                foreign.write_text("fixture.usb\n")
+                with self.assertRaisesRegex(u.Problem,"Another"):
+                    u.start()
+                self.assertEqual(foreign.read_text(),"fixture.usb\n")
+                fw.assert_not_called()
+                build.assert_not_called()
+                foreign.write_text("")
+                (t/"hub").mkdir()
+                with self.assertRaisesRegex(u.Problem,"Slave"):
+                    u.start()
+                (t/"hub").rmdir()
+                with patch.object(u,"subnet_free",return_value=False):
+                    with self.assertRaisesRegex(u.Problem,"overlaps"):
+                        u.start()
+                    fw.assert_not_called()
+                with patch.object(u,"subnet_free",return_value=True):
+                    u.start()
+                    fw.assert_called_once()
+                    build.assert_called_once_with("fixture.usb")
+
+    def test_build_writes_only_its_ecm_gadget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            config, net = t/"config", t/"net"
+            config.mkdir()
+            net.mkdir()
+            own = config/"own"
+            cfg = own/"configs"/u.CONFIG_NAME
+            nic = net/u.IFACE
+            nic.mkdir()
+            (nic/"address").write_text("02:00:00:00:00:01")
+            mkdir = Path.mkdir
+
+            def fixture_dir(path, *args, **kwargs):
+                mkdir(path, *args, **kwargs)
+                if path == own:
+                    for name in ("strings", "configs", "functions"):
+                        mkdir(path/name)
+                if path == cfg:
+                    mkdir(path/"strings")
+
+            with (patch.object(u,"CONFIG",config), patch.object(u,"GADGET",own),
+                  patch.object(u,"NET",net), patch.object(u,"macs",return_value=(
+                      "02:00:00:00:00:01", "02:00:00:00:00:02")),
+                  patch.object(Path,"mkdir",autospec=True,side_effect=fixture_dir),
+                  patch.object(u,"run") as ip):
+                u.build("fixture.usb")
+                self.assertEqual((own/"UDC").read_text().strip(),"fixture.usb")
+                self.assertTrue((cfg/u.FUNC).is_symlink())
+                self.assertEqual((own/"functions"/u.FUNC/"ifname").read_text().strip(),"usbeth%d")
+                self.assertEqual([c.args for c in ip.call_args_list],
+                                 [(u.IP,"-4","address","add",u.DEVICE_IP,"dev",u.IFACE),
+                                  (u.IP,"link","set","dev",u.IFACE,"up")])
+
+    def test_subnet_conflicts(self):
+        for dst in ("172.31.0.0/16","172.31.254.2/32","172.31.254.0/30"):
+            with patch.object(u,"run",return_value=SimpleNamespace(stdout=json.dumps([{"dst":dst,"dev":"wlan0"}]))):
+                self.assertFalse(u.subnet_free(), dst)
+        with patch.object(u,"run",return_value=SimpleNamespace(stdout='[{"dst":"default","dev":"wlan0"}]')):
+            self.assertTrue(u.subnet_free())
+
+
+if __name__ == "__main__":
+    unittest.main()

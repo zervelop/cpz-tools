@@ -1,0 +1,32 @@
+[Unit]
+Description=Handle a usbeth control request
+Wants=usbeth-kernel.service sys-kernel-config.mount
+After=usbeth-kernel.service sys-kernel-config.mount
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/lib/usbeth/usbeth.py
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+RuntimeDirectory=usbeth
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/sys
+ReadWritePaths=-/sys/kernel/config/usb_gadget
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RuntimeMaxSec=45s
+TimeoutStopSec=3s

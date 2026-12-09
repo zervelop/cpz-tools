@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        systemctl enable --now usbeth.socket
+    else
+        systemctl --root=/ enable usbeth.socket
+    fi
+fi

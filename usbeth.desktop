@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=usbeth
+Comment=Private USB Ethernet setup and status
+Exec=/usr/share/APPLaunch/bin/usbeth
+Icon=/usr/share/APPLaunch/share/images/usbeth.png
+X-Gh0st-SDK=1
+X-Gh0st-Screen=any
+X-Gh0st-Permissions=

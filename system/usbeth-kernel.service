@@ -1,0 +1,17 @@
+[Unit]
+Description=Load the fixed USB Ethernet gadget modules
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=sys-kernel-config.mount shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/modprobe libcomposite
+ExecStart=/usr/sbin/modprobe usb_f_ecm
+ExecStart=/usr/sbin/modprobe nf_tables
+RemainAfterExit=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_MODULE
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

@@ -1,0 +1,19 @@
+[Unit]
+Description=Turn off usbeth on package removal
+After=sys-kernel-config.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/lib/usbeth/usbeth.py --cleanup
+RuntimeDirectory=usbeth
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/sys
+ReadWritePaths=-/sys/kernel/config/usb_gadget
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
