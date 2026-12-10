@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve exactly one explicitly selected and signed Debian package over USB."""
+"""Serve exactly one explicitly selected and signed Debian package on the selected private cable."""
 import argparse
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("deb", type=Path)
     parser.add_argument("--interface", required=True)
+    parser.add_argument("--transport", choices=("usb", "wired"), default="usb")
     parser.add_argument("--key", required=True, type=Path)
     parser.add_argument("--package", required=True)
     parser.add_argument("--version", required=True)
@@ -48,12 +49,14 @@ def main():
                                    check=True, stdout=subprocess.PIPE).stdout
     if len(signature) != 64:
         parser.error("Use an Ed25519 signing key.")
+    host_ip, device_ip = (("172.31.253.1", "172.31.253.2") if args.transport == "wired"
+                          else ("172.31.254.1", "172.31.254.2"))
     files = {"/manifest.json": manifest, "/manifest.sig": signature, "/app.deb": package}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             blob = files.get(self.path)
-            if self.client_address[0] != "172.31.254.2" or blob is None:
+            if self.client_address[0] != device_ip or blob is None:
                 self.send_error(404)
                 return
             self.send_response(200)
@@ -72,7 +75,7 @@ def main():
             sock.settimeout(5)
             return sock, peer
 
-    with CableServer(("172.31.254.1", 8765), Handler) as server:
+    with CableServer((host_ip, 8765), Handler) as server:
         print(f"Offering {args.package} {args.version} via {args.interface}. Ctrl-C stops the offer.",
               flush=True)
         try:

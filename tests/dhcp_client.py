@@ -5,8 +5,9 @@ import struct
 import sys
 
 iface = sys.argv[1]
-wanted = socket.inet_aton("172.31.254.1")
-server = socket.inet_aton("172.31.254.2")
+network = sys.argv[3] if len(sys.argv) >= 4 else "172.31.254"
+wanted = socket.inet_aton(network + ".1")
+server = socket.inet_aton(network + ".2")
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
     mac = fcntl.ioctl(control, 0x8927, struct.pack("256s", iface.encode()))[18:24]
 header = struct.pack("!BBBBIHH4s4s4s4s16s64s128s", 1, 1, 6, 0, 0x1A72F35C,
@@ -22,7 +23,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         request = header + b"\x63\x82\x53\x63" + bytes([53, 1, message, 55, 4, 1, 3, 6, 121])
         s.sendto((request + extra + b"\xff").ljust(300, bytes(1)), ("255.255.255.255", 67))
         packet, sender = s.recvfrom(4096)
-        assert sender == ("172.31.254.2", 67), sender
+        assert sender == (network + ".2", 67), sender
         assert packet[4:8] == header[4:8] and packet[16:20] == wanted
         options, i = {}, 240
         while i < len(packet):
@@ -40,11 +41,11 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         assert options[54] == server and options[1] == b"\xff\xff\xff\xfc", options
         assert not ({3, 6, 121} & options.keys()), options
 
-    if len(sys.argv) == 3:
+    if len(sys.argv) >= 3 and sys.argv[2] == "expect-silence":
         try:
             exchange(1, 2)
         except TimeoutError:
-            print("PASS: no DHCP response on the unrelated link")
+            print("PASS: no DHCP response for the unmatched client")
         else:
             raise AssertionError("Unexpected DHCP response")
     else:

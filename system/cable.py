@@ -20,17 +20,28 @@ class Invalid(RuntimeError):
 
 
 class CableHTTP(http.client.HTTPConnection):
+    iface = b"usbeth0\0"
+    device_ip = "172.31.254.2"
+    host_ip = "172.31.254.1"
+
     def connect(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"usbeth0\0")
-        self.sock.bind(("172.31.254.2", 0))
-        self.sock.connect(("172.31.254.1", PORT))
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, self.iface)
+        self.sock.bind((self.device_ip, 0))
+        self.sock.connect((self.host_ip, PORT))
+
+
+class DirectEthernetHTTP(CableHTTP):
+    """For an onboard port enrolled into the dedicated direct-link namespace."""
+    iface = b"cpz-wired\0"
+    device_ip = "172.31.253.2"
+    host_ip = "172.31.253.1"
 
 
 def retrieve(name, path, limit, transport=CableHTTP):
     deadline = time.monotonic() + 10
-    conn = transport("172.31.254.1", PORT, timeout=3)
+    conn = transport(transport.host_ip, PORT, timeout=3)
     try:
         conn.request("GET", "/" + name, headers={"Connection": "close"})
         with conn.getresponse() as response:
