@@ -1,7 +1,7 @@
 # USB Tools
 
 A Gh0st OS 0.7 app for the Cardputer Zero, formerly usbeth. The launcher and
-repository are now **USB Tools** and **usbtools**. Its Debian package ID
+repository are now **USB Tools** and **cpz-tools**. Its Debian package ID
 remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
 ## USB Ethernet
