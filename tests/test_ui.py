@@ -14,6 +14,23 @@ class Views(unittest.TestCase):
         with patch.object(app.g, "List", return_value=object()):
             self.page = app.UsbEth()
 
+    def test_download_progress_does_not_replace_the_final_reply(self):
+        page = self.page
+        page.action, page.id = "wired-install", 123
+        cx, ui = Mock(in_front=True), Mock()
+        line = app.g.JobEvent.LINE
+        page.job(123, Mock(kind=line, line='{"download":37}'), cx)
+        page.job(123, Mock(kind=line, line='{"download":24}'), cx)
+        page.draw_installer(ui)
+        ui.progress.assert_called_once_with("37% downloaded", 37)
+        self.assertIsNone(page.answer)
+        page.job(123, Mock(kind=line, line='{"ok":true,"status":{"install_result":"Installing…","install_phase":"dependencies"}}'), cx)
+        page.job(123, Mock(kind=app.g.JobEvent.DONE, code=0), cx)
+        ui.reset_mock()
+        page.draw_installer(ui)
+        ui.progress.assert_called_once_with("Checking dependencies…", 40)
+        self.assertEqual(page.id, 0)
+
     def test_app_title_and_launcher_label(self):
         self.assertEqual(self.page.title(), "zervelop tools")
         desktop = Path(app.__file__).with_name("usbtools.desktop").read_text()

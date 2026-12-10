@@ -118,6 +118,22 @@ class UsbEth(unittest.TestCase):
                 u.dhcp_toggle(True)
             self.assertEqual([c.args for c in rules.call_args_list], [(True,), (False,)])
 
+    def test_progress_reports_signed_byte_count_and_is_rate_limited(self):
+        report = []
+        with patch.object(u.time, "monotonic", side_effect=[1, 1.01, 1.2, 1.21]):
+            sender = u.download_reporter(1000, report.append)
+            for received in (0, 10, 600, 1000):
+                sender(received)
+        self.assertEqual(report, [{"download": 0}, {"download": 60}, {"download": 100}])
+
+    def test_install_progress_marker_is_atomic(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder)
+            for phase in ("queued", "verify", "dependencies", "apply", "confirm"):
+                u.install_phase(stage, phase)
+                self.assertEqual(u.read(stage / "progress"), phase)
+                self.assertFalse((stage / "progress.new").exists())
+
     def test_approval_is_required_for_cable_install(self):
         with (patch.object(u, "authenticate") as auth, patch.object(u, "queue_install") as queue,
               patch.object(u, "status", return_value={})):

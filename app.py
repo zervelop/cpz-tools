@@ -7,6 +7,15 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "vendor"))
 import gh0st_app as g
 
+INSTALL_ACTIONS = ("install", "wired-install")
+INSTALL_STEPS = {
+    "queued": (0, "Preparing…"),
+    "verify": (1, "Verifying package…"),
+    "dependencies": (2, "Checking dependencies…"),
+    "apply": (3, "Applying package…"),
+    "confirm": (4, "Checking installed version…"),
+}
+
 
 def size(n):
     for unit in ("B", "KiB", "MiB", "GiB"):
@@ -23,6 +32,8 @@ class UsbEth(g.Page):
         self.link = {}
         self.id = 0
         self.clock = 0
+        self.poll_ms = 0
+        self.download = 0
         self.answer = None
         self.action = ""
         self.message = ""
@@ -65,8 +76,13 @@ class UsbEth(g.Page):
         self.poll(cx)
 
     def poll(self, cx):
+        interval = 650 if self.link.get("install_result") == "Installing…" else 4000
+        if self.clock and self.poll_ms != interval:
+            cx.cancel(self.clock)
+            self.clock = 0
         if not self.clock:
-            self.clock = cx.every(4000, self.tick)
+            self.clock = cx.every(interval, self.tick)
+            self.poll_ms = interval
 
     def tick(self, cx):
         if cx.in_front:
@@ -234,12 +250,17 @@ class UsbEth(g.Page):
     def draw_installer(self, ui):
         status = self.install_status()
         result = self.link.get("install_result", "")
-        if self.action in ("install", "wired-install") and self.id:
+        if self.action in INSTALL_ACTIONS and self.id:
             ui.heading("Downloading")
+            ui.progress(f"{self.download}% downloaded", self.download)
             ui.text("Keep the cable connected.")
+            return
         elif result == "Installing…":
+            step, label = INSTALL_STEPS.get(self.link.get("install_phase"), INSTALL_STEPS["queued"])
             ui.heading("Installing")
-            ui.text("The link may disconnect during a zervelop tools update.")
+            ui.progress(label, step * 20)
+            ui.text("The cable may disconnect during the update.")
+            return
         elif not self.link:
             ui.heading("Checking zervelop tools")
         elif self.wired and status.get("mode") in ("slave", "unknown"):
@@ -482,6 +503,8 @@ class UsbEth(g.Page):
             return
         self.action = op
         self.answer = None
+        if op in INSTALL_ACTIONS:
+            self.download = 0
         self.id = cx.spawn_with_input(["/usr/bin/python3", str(HERE / "client.py")],
                                       json.dumps(dict(action=op, **fields)).encode())
         if not self.id:
@@ -493,9 +516,17 @@ class UsbEth(g.Page):
             return
         if event.kind == g.JobEvent.LINE:
             try:
-                self.answer = json.loads(event.line)
+                reply = json.loads(event.line)
             except ValueError:
-                pass
+                return
+            if not isinstance(reply, dict):
+                return
+            percent = reply.get("download")
+            if self.action in INSTALL_ACTIONS and type(percent) is int and self.download <= percent <= 100:
+                self.download = percent
+                cx.redraw()
+            elif "ok" in reply:
+                self.answer = reply
         elif event.kind == g.JobEvent.DONE:
             self.id = 0
             answer = self.answer or {}
@@ -516,7 +547,9 @@ class UsbEth(g.Page):
                         self.pair_started = True
                     if action != "status":
                         self.message = ""
-                    if action in ("install", "wired-install"):
+                    if cx.in_front:
+                        self.poll(cx)
+                    if action in INSTALL_ACTIONS and self.link.get("install_result") != "Installing…":
                         cx.toast(self.link.get("install_result") or "Install queued.")
                     if action == "status" and self.view != "installer":
                         self.message = ""

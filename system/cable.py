@@ -43,7 +43,7 @@ class DirectEthernetHTTP(CableHTTP):
     host_ip = "172.31.253.1"
 
 
-def retrieve(name, path, limit, transport=CableHTTP):
+def retrieve(name, path, limit, transport=CableHTTP, *, progress=None):
     deadline = time.monotonic() + 10
     conn = transport(transport.host_ip, PORT, timeout=3)
     try:
@@ -65,6 +65,8 @@ def retrieve(name, path, limit, transport=CableHTTP):
                         raise Invalid("Cable transfer ended early.")
                     output.write(block)
                     total += len(block)
+                    if progress is not None:
+                        progress(total)
     except (OSError, http.client.HTTPException):
         raise Invalid("Could not read an offer from the USB host.") from None
     finally:

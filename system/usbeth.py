@@ -445,7 +445,7 @@ def approve_signer(offer, use_wired, remember):
             book.grant_once(token, use_wired, m["expires"])
 
 
-def queue_install(offer, use_wired=False):
+def queue_install(offer, use_wired=False, progress=None):
     retrieve = transport_for(use_wired)
     if not isinstance(offer, str) or not keys.KEY_ID.fullmatch(offer):
         raise Problem("Invalid offer. Preview the package again.")
@@ -463,11 +463,18 @@ def queue_install(offer, use_wired=False):
         if once and not book.allowed_once(token, use_wired):
             raise Problem("Approve this computer's key before installing.")
         check_installed_version(m)
-        retrieve("app.deb", folder / "app.deb", m["bytes"])
+        if progress is None:
+            retrieve("app.deb", folder / "app.deb", m["bytes"])
+        else:
+            report = download_reporter(m["bytes"], progress)
+            report(0)
+            retrieve("app.deb", folder / "app.deb", m["bytes"], progress=report)
+        # Signed length and hash validation still gate all installation.
         cable.inspect_deb(folder, m)
         if once:
             book.clear(use_wired)
         put(folder / "approved-offer", token)
+        put(folder / "progress", "queued")
         (RUN / "install-result").unlink(missing_ok=True)
         folder.rename(stage)
         try:
@@ -475,6 +482,26 @@ def queue_install(offer, use_wired=False):
         except (OSError, Problem, subprocess.SubprocessError):
             shutil.rmtree(stage)
             raise
+
+
+def download_reporter(expected, emit):
+    last, last_time = -1, 0.0
+
+    def report(received):
+        nonlocal last, last_time
+        percent = min(100, received * 100 // expected)
+        now = time.monotonic()
+        if percent > last and (percent in (0, 100) or now - last_time >= .15):
+            last, last_time = percent, now
+            emit({"download": percent})
+
+    return report
+
+
+def install_phase(stage, phase):
+    pending = stage / "progress.new"
+    put(pending, phase)
+    pending.replace(stage / "progress")
 
 
 def check_installed_version(m):
@@ -499,12 +526,14 @@ def install_staged():
         return 1
     result, rc = "Install failed. See the zervelop tools installer journal.", 1
     try:
+        install_phase(stage, "verify")
         m = cable.verify(stage, stage / "signer.der")
         if read(stage / "approved-offer") != keys.token_for(stage):
             raise Problem("The staged package no longer matches the approved offer.")
         deb = cable.inspect_deb(stage, m)
         package, version = m["package"], m["version"]
         check_installed_version(m)
+        install_phase(stage, "dependencies")
         simulate = subprocess.run(["/usr/bin/apt-get", "--simulate", "--no-remove",
                                    "install", str(deb)], capture_output=True, text=True,
                                   timeout=20, env=ENV)
@@ -514,8 +543,10 @@ def install_staged():
                     raise Problem("Install dependencies separately using Gh0st first.")
         if simulate.returncode:
             raise Problem("Install dependencies separately using Gh0st first.")
+        install_phase(stage, "apply")
         subprocess.run(["/usr/bin/dpkg", "--install", str(deb)], check=True,
                        timeout=105, env={**ENV, "DEBIAN_FRONTEND": "noninteractive"})
+        install_phase(stage, "confirm")
         installed = subprocess.run(["/usr/bin/dpkg-query", "-W",
                                     "-f=${db:Status-Status}|${Version}", package],
                                    capture_output=True, text=True, check=True, env=ENV)
@@ -631,13 +662,15 @@ def status():
     wired_phase = wired.phase()
     udc = read(GADGET / "UDC")
     proposal = pairing.candidate()
+    stage = RUN / "install-ready"
     extras = {"wired": {"paired": pairing.config_for(STATE).is_file(), "phase": wired_phase,
                          "pairing": (pairing.PAIR_RUN / "active").is_file(),
                          "installer": wired_phase != "Off", "mode": usb_role(),
                          "usb_active": bool(udc),
                          "peer": proposal.get("config", {}).get("peer_mac"),
                          "pair_ticket": proposal.get("ticket"),
-                         "pair_error": proposal.get("error") or pairing_failure()},"install_result": ("Installing…" if (RUN / "install-ready").exists()
+                         "pair_error": proposal.get("error") or pairing_failure()}, "install_phase": read(stage / "progress"),
+              "install_result": ("Installing…" if stage.exists()
                                   else read(RUN / "install-result")),
               "installer": (RUN / "installer").exists(),
               "dhcp_wanted": dhcp_wanted()}
@@ -692,7 +725,7 @@ def authenticate(user, password):
         raise Problem("Device password not accepted.")
 
 
-def request(conn, user):
+def request(conn, user, progress=None):
     conn.settimeout(5)
     with conn.makefile("rb") as stream:
         payload = stream.readline(4097)
@@ -733,10 +766,13 @@ def request(conn, user):
         authenticate(user, obj["password"])
         changes[action]()
         return status()
-    if action in ("install", "wired-install") and set(obj) == {"action", "password", "offer"}:
-        authenticate(user, obj["password"])
-        queue_install(obj["offer"], use_wired=action == "wired-install")
-        return status()
+    if action in ("install", "wired-install"):
+        fields = {"action", "password", "offer"}
+        if set(obj) == fields or (set(obj) == fields | {"progress"} and obj["progress"] is True):
+            authenticate(user, obj["password"])
+            opts = {"progress": progress} if obj.get("progress") else {}
+            queue_install(obj["offer"], use_wired=action == "wired-install", **opts)
+            return status()
     raise Problem("Invalid request.")
 
 
@@ -755,8 +791,15 @@ def main():
         return 2
     with (RUN / "request-lock").open("a") as lock, socket.socket(fileno=os.dup(0)) as conn:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        def emit(frame):
+            try:
+                conn.sendall((json.dumps(frame) + "\n").encode())
+            except OSError:
+                # Progress is advisory; losing the UI must not interrupt an approved install.
+                pass
+
         try:
-            reply = {"ok": True, "status": request(conn, verified_user(conn))}
+            reply = {"ok": True, "status": request(conn, verified_user(conn), emit)}
         except (Problem, cable.Invalid) as e:
             reply = {"ok": False, "error": str(e)}
         except (OSError, KeyError, ValueError, subprocess.SubprocessError):

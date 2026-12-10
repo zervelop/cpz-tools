@@ -53,7 +53,7 @@ def phase():
         return "Off"
 
 
-def retrieve(name, path, limit):
+def retrieve(name, path, limit, *, progress=None):
     try:
         with socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(15)
@@ -70,10 +70,12 @@ def retrieve(name, path, limit):
                 remaining = int(header)
                 with path.open("xb") as output:
                     while remaining:
-                        block = data.read(min(remaining, 65536))
+                        block = data.read1(min(remaining, 65536))
                         if not block:
                             raise Invalid("Ethernet transfer ended early.")
                         output.write(block)
                         remaining -= len(block)
+                        if progress is not None:
+                            progress(int(header) - remaining)
     except OSError:
         raise Invalid("Could not read an offer from the Ethernet host.") from None

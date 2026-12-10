@@ -93,7 +93,10 @@ root = Path(sys.argv[1])
 assert wired.phase() == "Connected"
 manifest, fingerprint, _, token = keys.read_offer(root, wired.retrieve, root / "trusted.pem")
 assert fingerprint == keys.identity(keys.legacy_der(root / "trusted.pem")) and len(token) == 64
-wired.retrieve("app.deb", root / "app.deb", manifest["bytes"])
+progress = []
+wired.retrieve("app.deb", root / "app.deb", manifest["bytes"], progress=progress.append)
+assert progress and progress[-1] == manifest["bytes"]
+assert all(a < b for a, b in zip(progress, progress[1:]))
 assert hashlib.sha256((root / "app.deb").read_bytes()).hexdigest() == manifest["sha256"]
 if shutil.which("dpkg-deb"):
     assert cable.inspect_deb(root, manifest).samefile(root / "app.deb")

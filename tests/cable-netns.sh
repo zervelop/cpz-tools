@@ -108,8 +108,11 @@ with patch.object(u, "require_link"):
                 raise AssertionError("A new signer reused an old grant")
         assert not u.approvals().allowed_once(offer["offer"], True)
         assert u.approvals().entries() == []
-        u.queue_install(offer["offer"])
+        progress = []
+        u.queue_install(offer["offer"], progress=progress.append)
+        assert progress[0] == {"download": 0} and progress[-1] == {"download": 100}
         staged = root / "install-ready"
+        assert u.read(staged / "progress") == "queued"
         assert u.keys.token_for(staged) == offer["offer"]
         assert u.cable.verify(staged, staged / "signer.der")["package"] == "cable-fixture"
         assert not u.preview()["approved"]
