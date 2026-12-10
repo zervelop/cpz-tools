@@ -6,7 +6,7 @@ remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
 ## USB Ethernet
 
-Install with `sudo apt install ./usbtools_0.4.0_arm64.deb`. It needs
+Install with `sudo apt install ./usbtools_0.4.1_arm64.deb`. It needs
 `dnsmasq-base` (not the system-wide dnsmasq service) and `openssl`.
 
 Eject any attached Cardputer USB storage, switch to **Slave**, and connect the

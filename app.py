@@ -28,7 +28,7 @@ class UsbEth(g.Page):
 
     def title(self):
         return {"status": "USB Tools", "installer": "Cable Installer",
-                "guide": "Cable Setup", "details": "Connection"}[self.view]
+                "details": "Connection"}[self.view]
 
     def icon(self):
         return "network"
@@ -45,7 +45,7 @@ class UsbEth(g.Page):
             self.clock = cx.every(4000, self.tick)
 
     def tick(self, cx):
-        if cx.in_front and self.view != "guide":
+        if cx.in_front:
             self.refresh(cx)
 
     def front(self, front, cx):
@@ -57,7 +57,7 @@ class UsbEth(g.Page):
             self.clock = 0
 
     def commands(self, cmds):
-        if not self.id and self.view != "guide":
+        if not self.id:
             cmds.action(self.refresh_key, "Refresh", keys="r", chip=(7,"rotate-cw","Refresh"))
 
     def refresh_key(self, cx, step):
@@ -116,25 +116,16 @@ class UsbEth(g.Page):
             (g.Row.link("Install apps", value="On" if installer else "Off", icon="download"),
              lambda cx: self.goto(cx, "installer")),
             (g.Row.link("Connection", icon="info"), lambda cx: self.goto(cx, "details")),
-            (g.Row.link("Cable setup", icon="help-circle"), lambda cx: self.goto(cx, "guide")),
         ]
 
     def draw(self, ui):
-        if self.view == "guide":
-            ui.text("Eject any USB drive first.")
-            ui.text("Set Slave; use right USB-C.")
-            ui.text("Enable DHCP for auto host IP.")
-            ui.text("Otherwise: 172.31.254.1/30.")
-            ui.text("Cardputer: 172.31.254.2")
-            ui.text("No gateway or DNS.")
-            return
         if self.message:
             ui.text(self.message)
         ui.list(self.list, [row for row, _ in self.rows()])
 
     def key(self, key, cx):
         selected = self.list.key(key)
-        if selected and selected.kind == g.Action.OPEN and self.view != "guide" and not self.id:
+        if selected and selected.kind == g.Action.OPEN and not self.id:
             choices = self.rows()
             if 0 <= selected.index < len(choices) and choices[selected.index][1]:
                 choices[selected.index][1](cx)

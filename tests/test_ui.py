@@ -20,7 +20,7 @@ class Views(unittest.TestCase):
             self.page.link = status
             items = self.page.rows()
             self.assertEqual([row._label for row, _ in items],
-                             ["Ethernet", "DHCP server", "Install apps", "Connection", "Cable setup"])
+                             ["Ethernet", "DHCP server", "Install apps", "Connection"])
             self.assertEqual(items[0][0]._value, status.get("phase", "Checking…"))
             self.assertEqual(bool(items[1][1]), bool(status))
 
