@@ -126,6 +126,21 @@ class Views(unittest.TestCase):
             issue.assert_called_once_with(cx, "wired-cancel")
         self.assertEqual(self.page.view, "status")
 
+    def test_wired_waits_for_host_before_setup(self):
+        self.page.view, self.page.wired = "installer", True
+        self.page.link = {"wired": {"paired": False, "mode": "slave"}}
+        cx, ui = Mock(in_front=True), Mock()
+        self.page.draw(ui)
+        ui.heading.assert_called_once_with("Switch to Host mode")
+        self.page.advance_installer(cx)
+        cx.ask.assert_not_called()
+        self.page.link["wired"].update(mode="host", paired=True, usb_active=True)
+        self.page.advance_installer(cx)
+        cx.ask.assert_not_called()
+        self.page.link["wired"]["usb_active"] = False
+        self.page.advance_installer(cx)
+        cx.ask.assert_called_once()
+
     def test_unknown_signer_is_deny_first_and_never_installs(self):
         self.page.view, self.page.wired = "installer", True
         offer = {"package": "fixture", "version": "1", "offer": "a" * 64, "key": "b" * 64,

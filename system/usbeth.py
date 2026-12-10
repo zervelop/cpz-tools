@@ -113,6 +113,22 @@ def owner(udc):
     return ""
 
 
+def usb_role():
+    # The controller may remain bound while the switch changes. Prefer
+    # live enumeration, then the built-in hub, not the gadget's UDC file.
+    names = controller()
+    if len(names) != 1:
+        return "unknown"
+    state = read(UDCS / names[0] / "state")
+    if state in {"attached", "powered", "default", "addressed", "configured", "suspended"}:
+        return "slave"
+    if HUB.exists():
+        return "host"
+    if state == "not attached":
+        return "slave"
+    return "unknown"
+
+
 def availability():
     # Like Gh0st Keyboard, arm the gadget whenever the device controller
     # exists. The host hub is a live status hint, not a gate on binding.
@@ -330,6 +346,8 @@ def require_installer():
 
 def prepare_wired():
     keys.clear_once(RUN, True)
+    if usb_role() != "host":
+        raise Problem("Switch the Cardputer to Host mode to use its Ethernet port.")
     if not wired.CONFIG.is_file():
         raise Problem("The Ethernet port and host must be paired first.")
     if read(GADGET / "UDC"):
@@ -564,12 +582,13 @@ def link_phase(state, carrier):
 
 def status():
     wired_phase = wired.phase()
+    udc = read(GADGET / "UDC")
     extras = {"wired": {"paired": wired.CONFIG.is_file(), "phase": wired_phase,
-                         "installer": wired_phase != "Off"},"install_result": ("Installing…" if (RUN / "install-ready").exists()
+                         "installer": wired_phase != "Off", "mode": usb_role(),
+                         "usb_active": bool(udc)},"install_result": ("Installing…" if (RUN / "install-ready").exists()
                                   else read(RUN / "install-result")),
               "installer": (RUN / "installer").exists(),
               "dhcp_wanted": dhcp_wanted()}
-    udc = read(GADGET / "UDC")
     if not udc:
         hint = availability()
         stale = (RUN / "gadget-owned").exists() or (RUN / "firewall-owned").exists()

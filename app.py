@@ -234,6 +234,12 @@ class UsbEth(g.Page):
             ui.text("The link may disconnect during a zervelop tools update.")
         elif not self.link:
             ui.heading("Checking zervelop tools")
+        elif self.wired and status.get("mode") in ("slave", "unknown"):
+            ui.heading("Switch to Host mode" if status["mode"] == "slave" else "Host mode not detected")
+            ui.text("The Ethernet port is only available in Host mode.")
+        elif self.wired and status.get("usb_active"):
+            ui.heading("Turn off USB Ethernet")
+            ui.text("Close this screen, then switch off USB Ethernet before using the wired port.")
         elif self.wired and not status.get("paired"):
             ui.heading("Pair the Ethernet port")
             ui.text("One-time setup is needed before the first Ethernet install.")
@@ -268,7 +274,8 @@ class UsbEth(g.Page):
         status = self.install_status()
         if not self.link or self.link.get("install_result") == "Installing…":
             return
-        if self.wired and not status.get("paired"):
+        if self.wired and (status.get("mode") in ("slave", "unknown") or
+                           status.get("usb_active") or not status.get("paired")):
             return
         if status.get("installer"):
             if status.get("phase") == "Connected":

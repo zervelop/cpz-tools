@@ -174,6 +174,24 @@ class UsbEth(unittest.TestCase):
             self.request({"action": "forget-key", "key": "ab", "password": "pw"})
             store.return_value.forget.assert_called_once_with("ab")
 
+    def test_detects_the_live_usb_role(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hub = root / "hub"
+            udcs = root / "ports"
+            port = udcs / "fixture"
+            port.mkdir(parents=True)
+            state = port / "state"
+            with patch.object(u, "HUB", hub), patch.object(u, "UDCS", udcs):
+                state.write_text("not attached")
+                self.assertEqual(u.usb_role(), "slave")
+                hub.mkdir()
+                self.assertEqual(u.usb_role(), "host")
+                state.write_text("configured")
+                self.assertEqual(u.usb_role(), "slave")
+                (udcs / "ambiguous").mkdir()
+                self.assertEqual(u.usb_role(), "unknown")
+
     def test_status_tracks_live_switch_without_rebinding(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
