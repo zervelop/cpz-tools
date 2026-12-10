@@ -6,7 +6,7 @@ remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
 ## USB Ethernet
 
-Install with `sudo apt install ./usbtools_0.4.3_arm64.deb`. It needs
+Install with `sudo apt install ./usbtools_0.4.4_arm64.deb`. It needs
 `dnsmasq-base` (not the system-wide dnsmasq service) and `openssl`.
 
 Eject any attached Cardputer USB storage, switch to **Slave**, and connect the
@@ -24,7 +24,7 @@ unattached. Other USB gadgets must be off.
 - **Cable Installer** is independent of DHCP, and needs a trusted signing key.
 - Turning Ethernet off disables both tools. Nothing is enabled at boot.
   Closing the app leaves the chosen tools running until disabled or rebooted.
-- USB peers uses the kernel neighbour table. Ping the Cardputer to populate
+- Open **Connection** from the app menu for link details. USB peers uses the kernel neighbour table. Ping the Cardputer to populate
   the table. This cable advertises no gateway or DNS and does not forward traffic.
 
 ## Cable Installer

@@ -56,6 +56,13 @@ class UsbEth(g.Page):
             cx.cancel(self.clock)
             self.clock = 0
 
+    def commands(self, cmds):
+        if self.view == "status":
+            cmds.action(self.show_connection, "Connection")
+
+    def show_connection(self, cx, step):
+        self.goto(cx, "details")
+
     def refresh(self, cx):
         self.issue(cx, "status")
 
@@ -119,7 +126,6 @@ class UsbEth(g.Page):
              lambda cx: self.goto(cx, "ethernet")),
             (g.Row.link("Install apps", value="On" if installer else "Off", icon="download"),
              lambda cx: self.goto(cx, "installer")),
-            (g.Row.link("Connection", icon="info"), lambda cx: self.goto(cx, "details")),
         ]
 
     def draw(self, ui):

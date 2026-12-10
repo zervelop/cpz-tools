@@ -20,7 +20,7 @@ class Views(unittest.TestCase):
             self.page.link = status
             items = self.page.rows()
             self.assertEqual([row._label for row, _ in items],
-                             ["Ethernet", "Install apps", "Connection"])
+                             ["Ethernet", "Install apps"])
             self.assertEqual(items[0][0]._value, status.get("phase", "Checking…"))
             self.assertTrue(items[0][1])
 
@@ -50,7 +50,15 @@ class Views(unittest.TestCase):
             cx.every.assert_called_once_with(4000, self.page.tick)
         commands = Mock()
         self.page.commands(commands)
-        commands.action.assert_not_called()
+        commands.action.assert_called_once_with(self.page.show_connection, "Connection")
+
+    def test_hidden_menu_connection_opens_diagnostics(self):
+        from unittest.mock import Mock
+        cx = Mock()
+        with patch.object(app.g, "List", return_value=object()):
+            self.page.show_connection(cx, None)
+        self.assertEqual(self.page.view, "details")
+        cx.redraw.assert_called_once()
 
     def test_offer_action_only_available_on_a_connected_and_enabled_installer(self):
         self.page.view = "installer"
