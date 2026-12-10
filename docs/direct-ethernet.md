@@ -15,7 +15,8 @@ the pairing screen opened. Compare the detected Ethernet MAC with the
 sender's wired MAC and confirm it on the Cardputer. No Cardputer terminal
 is needed. Setup only inspects the onboard hub's first port ([M5Stack
 wiring](https://docs.m5stack.com/en/CardputerZero#usb-20)) and does not
-give out an address until the peer is confirmed.
+give out an address until the peer is confirmed. For adapters with a
+changing MAC, the hardware path, driver and USB chipset identify the port.
 
 On the sending computer, use a DHCP client profile for this port with
 no default route or DNS. The app does not configure the sender's OS.

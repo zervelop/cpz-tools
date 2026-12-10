@@ -174,7 +174,7 @@ class UsbEth(unittest.TestCase):
             self.request({"action": "forget-key", "key": "ab", "password": "pw"})
             store.return_value.forget.assert_called_once_with("ab")
 
-    def test_pairing_only_selects_the_permanent_port_one_adapter(self):
+    def test_pairing_selects_port_one_even_if_its_mac_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             net = t / "net"
@@ -185,6 +185,8 @@ class UsbEth(unittest.TestCase):
                 child = f"1-1.{port}"
                 dev = hub / child / (child + ":1.0")
                 dev.mkdir(parents=True)
+                (dev.parent / "idVendor").write_text("1234")
+                (dev.parent / "idProduct").write_text("5678")
                 (t / "fixture_driver").mkdir(exist_ok=True)
                 (dev / "driver").symlink_to(t / "fixture_driver")
                 nic = net / f"eth{port}"
@@ -197,8 +199,14 @@ class UsbEth(unittest.TestCase):
             self.assertEqual(iface, "eth1")
             self.assertEqual(data["usb_interface"], "1-1.1:1.0")
             (net / "eth1" / "addr_assign_type").write_text("1")
-            with self.assertRaisesRegex(ValueError, "permanent MAC"):
-                u.pairing.onboard(net, hub)
+            _, dynamic = u.pairing.onboard(net, hub)
+            self.assertEqual(dynamic["usb_id"], "1234:5678")
+            (net / "eth1" / "address").write_text("02:00:00:aa:00:01")
+            _, changed = u.pairing.onboard(net, hub)
+            self.assertTrue(u.pairing.same_port(dynamic, changed))
+            self.assertFalse(u.pairing.same_port(data, changed))
+            self.assertFalse(u.pairing.same_port(dynamic, {**changed, "usb_id": "1234:9999"}))
+            self.assertFalse(u.pairing.same_port(dynamic, {**changed, "driver": "unexpected"}))
 
     def test_failed_pairing_service_reports_an_actionable_error_without_journal(self):
         with tempfile.TemporaryDirectory() as tmp:

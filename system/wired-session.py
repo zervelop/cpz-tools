@@ -43,20 +43,28 @@ def enrollment():
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
             raise ValueError("Unsafe Ethernet enrollment file.")
         config = json.loads(file.read(2049))
-    if not isinstance(config, dict) or set(config) != {"usb_interface", "driver", "device_mac", "peer_mac"}:
+    required = {"usb_interface", "driver", "device_mac", "peer_mac"}
+    if not isinstance(config, dict) or set(config) not in (required, required | {"usb_id"}):
         raise ValueError("Invalid Ethernet enrollment.")
+    if "usb_id" in config and not re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{4}", config["usb_id"]):
+        raise ValueError("Invalid Ethernet chipset ID.")
     if not re.fullmatch(r"1-1\.[0-9]+:[0-9]+\.[0-9]+", config["usb_interface"]):
         raise ValueError("Enrollment must identify a port on the built-in USB hub.")
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", config["driver"]):
         raise ValueError("Invalid Ethernet driver name.")
     for key in ("device_mac", "peer_mac"):
         config[key] = wired.mac_address(config[key])
-    if config["peer_mac"] == config["device_mac"]:
+    if "usb_id" not in config and config["peer_mac"] == config["device_mac"]:
         raise ValueError("The paired port must have a different MAC.")
     return config
 
 
 def find_port(config):
+    if "usb_id" in config:
+        iface, live = pairing.onboard(NET, USB / "1-1")
+        if not pairing.same_port(config, live):
+            raise pairing.SetupError("enrollment")
+        return iface
     usb = (USB / config["usb_interface"]).resolve(strict=True)
     matches = []
     for nic in NET.iterdir():

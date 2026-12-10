@@ -390,7 +390,7 @@ def finish_pair(ticket):
         _, local = pairing.onboard(NET, HUB)
     except (OSError, ValueError):
         raise Problem("The built-in Ethernet port is unavailable.") from None
-    if any(config.get(k) != v for k, v in local.items()):
+    if not pairing.same_port(config, local):
         raise Problem("The Ethernet port changed. Try pairing again.")
     run(SYSTEMCTL, "--no-ask-password", "stop", pairing.PAIR_SERVICE)
     keys.save(pairing.config_for(STATE), config)

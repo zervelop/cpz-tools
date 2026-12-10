@@ -52,7 +52,6 @@ def onboard(net, hub):
     except FileNotFoundError:
         raise SetupError("hub") from None
     matches = []
-    no_permanent = False
     for nic in net.iterdir():
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", nic.name):
             continue
@@ -62,19 +61,32 @@ def onboard(net, hub):
             if (dev.parent != hub / child or not dev.name.startswith(child + ":")
                     or (nic / "type").read_text().strip() != "1"):
                 continue
-            if (nic / "addr_assign_type").read_text().strip() != "0":
-                no_permanent = True
-                continue
+            dynamic = (nic / "addr_assign_type").read_text().strip() != "0"
             driver = (dev / "driver").resolve(strict=True).name
             mac = wired.mac_address((nic / "address").read_text().strip())
-            matches.append((nic.name, {"usb_interface": dev.name, "driver": driver, "device_mac": mac}))
+            data = {"usb_interface": dev.name, "driver": driver, "device_mac": mac}
+            if dynamic:
+                usb_id = ":".join((dev.parent / f).read_text().strip()
+                                  for f in ("idVendor", "idProduct"))
+                if not re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{4}", usb_id):
+                    raise SetupError("mac")
+                data["usb_id"] = usb_id
+            matches.append((nic.name, data))
         except (OSError, ValueError):
             continue
     if len(matches) > 1:
         raise SetupError("ambiguous")
     if not matches:
-        raise SetupError("mac" if no_permanent else "port")
+        raise SetupError("port")
     return matches[0]
+
+
+def same_port(saved, live):
+    fields = ("usb_interface", "driver")
+    if "usb_id" in saved:
+        return all(saved.get(k) == live.get(k) for k in (*fields, "usb_id"))
+    return "usb_id" not in live and all(saved.get(k) == live.get(k)
+                                        for k in (*fields, "device_mac"))
 
 
 def dhcp_peer(frame):
