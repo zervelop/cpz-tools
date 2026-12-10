@@ -10,6 +10,8 @@ import time
 PORT = 8765
 MAX_DEB = 32 * 1024 * 1024
 MAX_MANIFEST = 4096
+SELF_PACKAGE = "usbeth"
+SELF_PURPOSE = "usbtools-update"
 OPENSSL = "/usr/bin/openssl"
 
 
@@ -66,10 +68,15 @@ def verify(folder, key):
         raise Invalid("Cable package signature is not trusted.")
     try:
         m = json.loads(raw)
-        if set(m) != {"package", "version", "architecture", "bytes", "sha256", "expires"}:
+        required = {"package", "version", "architecture", "bytes", "sha256", "expires"}
+        if not isinstance(m, dict) or set(m) not in (required, required | {"purpose"}):
+            raise ValueError
+        if m["package"] == SELF_PACKAGE:
+            if m.get("purpose") != SELF_PURPOSE or m["architecture"] != "arm64":
+                raise ValueError
+        elif "purpose" in m or m["package"] == "usbtools":
             raise ValueError
         if (not re.fullmatch(r"[a-z0-9][a-z0-9+.-]{1,79}", m["package"])
-                or m["package"] in {"usbeth", "usbtools"}
                 or not re.fullmatch(r"[0-9][A-Za-z0-9.+:~\-]{0,63}", m["version"])
                 or m["architecture"] not in ("arm64", "all")
                 or type(m["bytes"]) is not int or not 0 < m["bytes"] <= MAX_DEB
@@ -77,8 +84,16 @@ def verify(folder, key):
                 or type(m["expires"]) is not int or not time.time() < m["expires"] <= time.time() + 86400):
             raise ValueError
     except (ValueError, TypeError, KeyError):
-        raise Invalid("The signed offer is invalid, expired, or targets USB Tools itself.") from None
+        raise Invalid("The signed offer is invalid, expired or not marked as a USB Tools update.") from None
     return m
+
+
+def offer_id(folder):
+    return hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
+
+
+def is_self_update(manifest):
+    return manifest.get("package") == SELF_PACKAGE and manifest.get("purpose") == SELF_PURPOSE
 
 
 def inspect_deb(folder, m):

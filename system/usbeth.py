@@ -1,5 +1,6 @@
 """Fixed-purpose USB Ethernet controller; no arbitrary commands or paths."""
 import ctypes
+import fcntl
 import grp
 import hashlib
 import ipaddress
@@ -298,8 +299,9 @@ def preview():
         cable.retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
         cable.retrieve("manifest.sig", folder / "manifest.sig", 64)
         m = cable.verify(folder, KEY)
+        check_installed_version(m)
         return {"package": m["package"], "version": m["version"],
-                "offer": hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()}
+                "self_update": cable.is_self_update(m), "offer": cable.offer_id(folder)}
 
 
 def queue_install(offer):
@@ -315,10 +317,12 @@ def queue_install(offer):
         cable.retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
         cable.retrieve("manifest.sig", folder / "manifest.sig", 64)
         m = cable.verify(folder, KEY)
-        if hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest() != offer:
+        if cable.offer_id(folder) != offer:
             raise Problem("The offer changed. Preview the package again.")
+        check_installed_version(m)
         cable.retrieve("app.deb", folder / "app.deb", m["bytes"])
         cable.inspect_deb(folder, m)
+        put(folder / "approved-offer", offer)
         (RUN / "install-result").unlink(missing_ok=True)
         folder.rename(stage)
         try:
@@ -328,6 +332,22 @@ def queue_install(offer):
             raise
 
 
+def check_installed_version(m):
+    package, version = m["package"], m["version"]
+    current = run("/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}|${Version}",
+                  package, allow=True)
+    installed, _, installed_version = current.stdout.decode().partition("|")
+    if current.returncode == 0 and installed == "installed":
+        operator = "le" if cable.is_self_update(m) else "lt"
+        comparison = run("/usr/bin/dpkg", "--compare-versions", version, operator,
+                         installed_version, allow=True).returncode
+        if comparison != 1:
+            raise Problem("USB Tools is already on this version or newer." if cable.is_self_update(m)
+                          else "Newer version already installed.")
+    elif cable.is_self_update(m):
+        raise Problem("USB Tools is not installed cleanly. Reinstall it locally first.")
+
+
 def install_staged():
     stage = RUN / "install-ready"
     if not stage.is_dir():
@@ -335,14 +355,11 @@ def install_staged():
     result, rc = "Install failed. See the USB Tools installer journal.", 1
     try:
         m = cable.verify(stage, KEY)
+        if read(stage / "approved-offer") != cable.offer_id(stage):
+            raise Problem("The staged package no longer matches the approved offer.")
         deb = cable.inspect_deb(stage, m)
         package, version = m["package"], m["version"]
-        current = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f=${Version}", package],
-                                 capture_output=True, text=True, env=ENV)
-        if current.returncode == 0 and subprocess.run(
-                ["/usr/bin/dpkg", "--compare-versions", version, "lt", current.stdout],
-                env=ENV).returncode == 0:
-            raise Problem("Newer version already installed.")
+        check_installed_version(m)
         simulate = subprocess.run(["/usr/bin/apt-get", "--simulate", "--no-remove",
                                    "install", str(deb)], capture_output=True, text=True,
                                   timeout=20, env=ENV)
@@ -358,7 +375,8 @@ def install_staged():
                                     "-f=${db:Status-Status}|${Version}", package],
                                    capture_output=True, text=True, check=True, env=ENV)
         if installed.stdout == f"installed|{version}":
-            result, rc = f"Installed {package} {version}.", 0
+            label = "USB Tools" if cable.is_self_update(m) else package
+            result, rc = f"Installed {label} {version}.", 0
     except (Problem, cable.Invalid) as e:
         result = str(e)
     except (OSError, subprocess.SubprocessError) as e:
@@ -534,13 +552,18 @@ def request(conn, user):
 def main():
     os.umask(0o077)
     if sys.argv[1:] == ["--install-staged"] and os.geteuid() == 0:
+        # The upgrade preinst stops the socket and its handlers. Wait for
+        # the accepting handler to finish sending its acknowledgement.
+        with (RUN / "request-lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
         return install_staged()
     if sys.argv[1:] == ["--cleanup"] and os.geteuid() == 0:
         stop()
         return 0
     if sys.argv[1:]:
         return 2
-    with socket.socket(fileno=os.dup(0)) as conn:
+    with (RUN / "request-lock").open("a") as lock, socket.socket(fileno=os.dup(0)) as conn:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             reply = {"ok": True, "status": request(conn, verified_user(conn))}
         except (Problem, cable.Invalid) as e:

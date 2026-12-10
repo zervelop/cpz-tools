@@ -186,8 +186,12 @@ class UsbEth(g.Page):
             if answer.yes:
                 cx.ask(g.Dialog.device_password(), authorised)
 
-        caption = f"{offer['package']} {offer['version']}"
-        cx.ask(g.Dialog.confirm("Install signed app?", caption, yes="Install"), agreed)
+        if offer.get("self_update"):
+            caption = f"Version {offer['version']}. The USB link will disconnect after download."
+            cx.ask(g.Dialog.confirm("Update USB Tools?", caption, yes="Update"), agreed)
+        else:
+            caption = f"{offer['package']} {offer['version']}"
+            cx.ask(g.Dialog.confirm("Install signed app?", caption, yes="Install"), agreed)
 
     def issue(self, cx, op, **fields):
         if self.id:

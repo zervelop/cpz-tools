@@ -6,7 +6,7 @@ remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
 ## USB Ethernet
 
-Install with `sudo apt install ./usbtools_0.3.1_arm64.deb`. It needs
+Install with `sudo apt install ./usbtools_0.4.0_arm64.deb`. It needs
 `dnsmasq-base` (not the system-wide dnsmasq service) and `openssl`.
 
 Eject any attached Cardputer USB storage, switch to **Slave**, and connect the
@@ -55,11 +55,26 @@ On the Cardputer, open **Install apps**, turn on **Cable Installer**, then
 choose **Check for an app**, review the signed name and version, and confirm with the device
 password. The Cardputer initiates all connections; it doesn't open an SSH
 or upload listener. It verifies the pinned signature, approved manifest,
-size, SHA-256 and Debian metadata. It refuses downgrades and won't upgrade
-USB Tools itself through the link. Apps are limited to 32 MiB and must have
+size, SHA-256 and Debian metadata. It refuses downgrades.
+Apps are limited to 32 MiB and must have
 their dependencies already installed. Stop the sender with Ctrl+C. Check the
 USB Tools status for success, or `journalctl -u usbtools-install.service`
 on the Cardputer for package-manager errors.
+
+### Update USB Tools itself
+
+Install 0.4.0 locally once, for example from the SD card. From that version
+on, Pi4 can offer a newer USB Tools build through the same workflow:
+
+    python3 tools/offer.py --interface YOUR_USB_INTERFACE --key cable-signer.pem \
+      --self-update --package usbeth --version NEW_VERSION usbtools_NEW_VERSION_arm64.deb
+
+In **Install apps**, check for the offer and approve it with the device
+password. The fully verified package is staged before the app acknowledges
+the request. The package upgrade then disconnects Ethernet, DHCP and Cable
+Installer; it does not fetch anything else. Reopen USB Tools to pick up
+the new version and re-enable any tools you need. Equal or older USB Tools
+versions are rejected. No SSH or new listener is required.
 
 ## Build and test
 

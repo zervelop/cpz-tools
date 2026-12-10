@@ -105,6 +105,28 @@ class UsbEth(unittest.TestCase):
             self.request({"action": "install", "password": "fixture", "offer": "0" * 64})
             queue.assert_called_once_with("0" * 64)
 
+    def test_self_update_requires_a_strictly_newer_version(self):
+        offer = {"package": "usbeth", "version": "0.4.0", "purpose": "usbtools-update"}
+        current = SimpleNamespace(returncode=0, stdout=b"installed|0.4.0")
+        with patch.object(u, "run", side_effect=[current, SimpleNamespace(returncode=0)]) as cmd:
+            with self.assertRaisesRegex(u.Problem, "already on"):
+                u.check_installed_version(offer)
+            self.assertEqual(cmd.call_args.args[-3:], ("0.4.0", "le", "0.4.0"))
+        with patch.object(u, "run", side_effect=[current, SimpleNamespace(returncode=1)]):
+            u.check_installed_version({**offer, "version": "0.4.1"})
+
+    def test_changed_offer_never_downloads_the_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with (patch.object(u, "RUN", Path(tmp)), patch.object(u, "require_installer"),
+                  patch.object(u, "run", return_value=SimpleNamespace(stdout=b"inactive")),
+                  patch.object(u.cable, "verify"), patch.object(u.cable, "offer_id", return_value="1" * 64),
+                  patch.object(u.cable, "retrieve") as retrieve):
+                with self.assertRaisesRegex(u.Problem, "offer changed"):
+                    u.queue_install("0" * 64)
+                self.assertEqual([call.args[0] for call in retrieve.call_args_list],
+                                 ["manifest.json", "manifest.sig"])
+                self.assertFalse((Path(tmp) / "install-ready").exists())
+
     def test_status_tracks_live_switch_without_rebinding(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)

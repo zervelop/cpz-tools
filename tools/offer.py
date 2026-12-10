@@ -19,21 +19,27 @@ def main():
     parser.add_argument("--key", required=True, type=Path)
     parser.add_argument("--package", required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--self-update", action="store_true",
+                        help="offer an ARM64 update to USB Tools itself (Debian name usbeth)")
     parser.add_argument("--architecture", choices=("arm64", "all"), default="arm64")
     args = parser.parse_args()
     if (not re.fullmatch(r"[a-z0-9][a-z0-9+.-]{1,79}", args.package)
-            or args.package in ("usbeth", "usbtools")
+            or args.package == "usbtools"
+            or (args.package == "usbeth") != args.self_update
+            or (args.self_update and args.architecture != "arm64")
             or not re.fullmatch(r"[0-9][A-Za-z0-9.+:~\-]{0,63}", args.version)
             or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,15}", args.interface)):
-        parser.error("Invalid app metadata or interface, or attempt to offer USB Tools itself.")
+        parser.error("Invalid metadata or interface. Use --self-update only with --package usbeth on ARM64.")
     with args.deb.open("rb") as stream:
         package = stream.read(32 * 1024 * 1024 + 1)
     if not 0 < len(package) <= 32 * 1024 * 1024 or not package.startswith(b"!<arch>\n"):
         parser.error("Expected a Debian package no larger than 32 MiB.")
-    manifest = json.dumps({"package": args.package, "version": args.version,
-                           "architecture": args.architecture, "bytes": len(package),
-                           "sha256": hashlib.sha256(package).hexdigest(), "expires": int(time.time()) + 3600},
-                          sort_keys=True).encode()
+    metadata = {"package": args.package, "version": args.version,
+                "architecture": args.architecture, "bytes": len(package),
+                "sha256": hashlib.sha256(package).hexdigest(), "expires": int(time.time()) + 3600}
+    if args.self_update:
+        metadata["purpose"] = "usbtools-update"
+    manifest = json.dumps(metadata, sort_keys=True).encode()
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "manifest.json"
         path.write_bytes(manifest)
