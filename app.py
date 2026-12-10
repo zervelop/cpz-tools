@@ -253,7 +253,7 @@ class UsbEth(g.Page):
     def rows(self):
         if self.view == "trust":
             return [
-                (g.Row.link("Deny", icon="minus"), lambda cx: self.decide_trust(cx, "deny")),
+                (g.Row.link("Deny", icon="x", danger=True), lambda cx: self.decide_trust(cx, "deny")),
                 (g.Row.link("Install once", icon="check"), lambda cx: self.decide_trust(cx, "once")),
                 (g.Row.link("Trust key & install", icon="shield"), lambda cx: self.decide_trust(cx, "always")),
                 (g.Row.link("View fingerprint", icon="info"), lambda cx: self.goto(cx, "trust-key")),

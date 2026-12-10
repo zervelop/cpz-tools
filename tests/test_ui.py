@@ -336,6 +336,9 @@ class Views(unittest.TestCase):
             self.page.approve_offer(cx, offer)
             self.assertEqual(self.page.view, "trust")
             self.assertEqual([row._label for row, _ in self.page.rows()], ["Deny", "Install once", "Trust key & install", "View fingerprint"])
+            deny = self.page.rows()[0][0]
+            self.assertEqual(deny._icon, "x")
+            self.assertTrue(deny._flags & app.g._ROW_DANGER)
             ui = Mock()
             self.page.draw(ui)
             ui.heading.assert_not_called()
