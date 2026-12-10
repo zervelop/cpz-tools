@@ -152,6 +152,24 @@ class Views(unittest.TestCase):
         ui.heading.assert_called_once_with("Pairing stopped")
         self.assertIn("retry", ui.text.call_args.args[0])
 
+    def test_fresh_wired_screen_can_retry_a_persisted_failure(self):
+        self.page.view, self.page.wired = "installer", True
+        self.page.link = {"wired": {"paired": False, "mode": "host", "pair_error": "Previous failure."}}
+        self.page.pair_started = True
+        ui, cx = Mock(), Mock(in_front=True)
+        self.page.draw(ui)
+        ui.heading.assert_called_once_with("Could not find the computer")
+        self.page.advance_installer(cx)
+        cx.ask.assert_not_called()
+        with (patch.object(self.page, "goto"), patch.object(self.page, "refresh"),
+              patch.object(self.page, "issue") as issue):
+            self.page.open_installer(cx, wired=True)
+            self.page.advance_installer(cx)
+            cx.ask.assert_called_once()
+            cx.ask.call_args.args[1](cx, Mock(yes=True))
+            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
+            issue.assert_called_once_with(cx, "wired-pair-start", password="fixture")
+
     def test_pairing_wizard_never_saves_without_confirming_exact_candidate(self):
         self.page.view, self.page.wired = "installer", True
         self.page.link = {"wired": {"paired": False, "mode": "host"}}

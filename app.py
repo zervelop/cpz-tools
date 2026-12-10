@@ -249,7 +249,7 @@ class UsbEth(g.Page):
             ui.heading("Turn off USB Ethernet")
             ui.text("Close this screen, then switch off USB Ethernet before using the wired port.")
         elif self.wired and not status.get("paired"):
-            if status.get("pair_error"):
+            if self.pair_started and status.get("pair_error"):
                 ui.heading("Could not find the computer")
                 ui.text(status["pair_error"])
                 ui.text("Back out and reopen this screen to retry.")
@@ -331,7 +331,9 @@ class UsbEth(g.Page):
         cx.ask(g.Dialog.confirm(self.install_title(), explanation, yes="Enable"), agreed)
 
     def advance_pairing(self, cx, status):
-        if status.get("pair_error"):
+        # The backend diagnostic survives restarts of the app. Only block
+        # the attempt started on this screen; a new Find clears old errors.
+        if self.pair_started and status.get("pair_error"):
             return
         ticket = status.get("pair_ticket")
         if ticket and ticket != self.pair_ticket:
