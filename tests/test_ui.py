@@ -178,7 +178,40 @@ class Views(unittest.TestCase):
             self.page.advance_installer(cx)
             issue.assert_called_once_with(cx, "preview")
         self.page.draw(ui)
-        ui.heading.assert_called_once_with("Waiting for an offer")
+        ui.message.assert_called_once_with("download", "Waiting for an offer")
+        ui.text.assert_not_called()
+
+    def test_wired_waiting_splash_uses_only_one_status_line(self):
+        self.page.view, self.page.wired = "installer", True
+        self.page.link = {"wired": {"paired": True, "mode": "host", "installer": True, "phase": "Connected"}}
+        ui = Mock()
+        self.page.draw(ui)
+        ui.message.assert_called_once_with("download", "Waiting for an offer")
+        ui.text.assert_not_called()
+
+    def test_chimes_once_for_new_offers_only_when_presented(self):
+        page = self.page
+        page.view = "installer"
+        cx = Mock(in_front=False)
+        known = {"offer": "one", "package": "fixture", "version": "1", "approved": True}
+        unknown = dict(known, offer="two", key="key", approved=False)
+        page.approve_offer(cx, known)
+        cx.sound.assert_not_called()
+        cx.in_front = True
+        page.approve_offer(cx, known)
+        cx.sound.assert_called_once_with(app.g.Sound.NOTICE)
+        page.dialog_open = False
+        page.approve_offer(cx, known)
+        cx.sound.assert_called_once()
+        page.denied_keys.add("key")
+        page.approve_offer(cx, unknown)
+        cx.sound.assert_called_once()
+        page.denied_keys.clear()
+        with patch.object(page, "goto"):
+            page.approve_offer(cx, unknown)
+            page.approve_offer(cx, unknown)
+        self.assertEqual(cx.sound.call_count, 2)
+        cx.sound.assert_called_with(app.g.Sound.NOTICE)
 
     def test_setup_prompts_once_before_running_password_gated_prepare(self):
         self.page.view = "installer"
@@ -218,7 +251,7 @@ class Views(unittest.TestCase):
         self.page.link = {"trusted": True, "installer": True, "phase": "Connected"}
         cx, ui = Mock(in_front=True), Mock()
         self.page.draw(ui)
-        ui.heading.assert_called_once_with("Pair the Ethernet port")
+        ui.message.assert_called_once_with("network", "Pair Ethernet")
         with patch.object(self.page, "advance_pairing") as pairing:
             self.page.advance_installer(cx)
             pairing.assert_called_once()
@@ -237,7 +270,7 @@ class Views(unittest.TestCase):
         self.page.link = {"wired": {"paired": False, "mode": "slave"}}
         cx, ui = Mock(in_front=True), Mock()
         self.page.draw(ui)
-        ui.heading.assert_called_once_with("Switch to Host mode")
+        ui.message.assert_called_once_with("info", "Switch to Host mode")
         self.page.advance_installer(cx)
         cx.ask.assert_not_called()
         self.page.link["wired"].update(mode="host", paired=True, usb_active=True)
@@ -262,7 +295,8 @@ class Views(unittest.TestCase):
         self.page.pair_started = True
         ui, cx = Mock(), Mock(in_front=True)
         self.page.draw(ui)
-        ui.heading.assert_called_once_with("Could not find the computer")
+        ui.heading.assert_called_once_with("Pairing failed")
+        ui.text.assert_called_once_with("Previous failure.")
         self.page.advance_installer(cx)
         cx.ask.assert_not_called()
         with (patch.object(self.page, "goto"), patch.object(self.page, "refresh"),

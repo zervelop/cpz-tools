@@ -1,4 +1,5 @@
 """Gh0st OS USB Ethernet controls and monitor."""
+from collections import deque
 import json
 import secrets
 from pathlib import Path
@@ -64,6 +65,7 @@ class UsbEth(g.Page):
         self.pair_peer = None
         self.dialog_open = False
         self.seen_offers = set()
+        self.chimed_offers = deque(maxlen=64)
         self.denied_keys = set()
         self.trust_offer = None
         self.computers = []
@@ -367,61 +369,54 @@ class UsbEth(g.Page):
         if self.action in INSTALL_ACTIONS and self.id:
             ui.heading("Downloading")
             ui.progress(f"{self.download}% downloaded", self.download)
-            ui.text("Keep the cable connected.")
             return
-        elif self.install_state.get("phase") in ("done", "failed"):
+        if self.install_state.get("phase") in ("done", "failed"):
             complete = self.install_state["phase"] == "done"
-            ui.heading("Installation complete" if complete else "Installation not confirmed")
+            ui.heading("Installed" if complete else "Install not confirmed")
             if complete:
-                ui.progress("Installed", 100)
-            ui.text(self.install_state.get("result", ""))
+                ui.progress("Complete", 100)
+            else:
+                ui.text(self.install_state.get("result", ""))
             if self.install_state.get("restart"):
-                ui.text("Close and reopen zervelop tools to finish.")
+                ui.note("Reopen zervelop tools to finish.")
             return
-        elif self.install_deadline or result == "Installing…":
+        if self.install_deadline or result == "Installing…":
             phase = self.install_state.get("phase") or self.link.get("install_phase")
             step, label = INSTALL_STEPS.get(phase, INSTALL_STEPS["queued"])
             ui.heading("Installing")
             ui.progress(label, step * 20)
-            ui.text("The cable may disconnect during the update.")
             return
-        elif not self.link:
-            ui.heading("Checking zervelop tools")
+
+        icon, detail = "network", ""
+        if not self.link:
+            label = "Checking connection…"
         elif self.wired and status.get("mode") in ("slave", "unknown"):
-            ui.heading("Switch to Host mode" if status["mode"] == "slave" else "Host mode not detected")
-            ui.text("The Ethernet port is only available in Host mode.")
+            icon, label = "info", "Switch to Host mode"
         elif self.wired and status.get("usb_active"):
-            ui.heading("Turn off USB Ethernet")
-            ui.text("Close this screen, then switch off USB Ethernet before using the wired port.")
+            icon, label = "info", "Turn off USBEth first"
         elif self.wired and not status.get("paired"):
             if self.pair_started and status.get("pair_error"):
-                ui.heading("Could not find the computer")
-                ui.text(status["pair_error"])
-                ui.text("Back out and reopen this screen to retry.")
+                icon, label = "info", "Pairing failed"
+                detail = status["pair_error"]
             elif status.get("pairing"):
-                ui.heading("Looking for the computer")
-                ui.text("Keep the direct Ethernet cable connected.")
+                label = "Looking for computer…"
             elif self.pair_started:
-                ui.heading("Pairing stopped")
-                ui.text(self.message or "Back out and reopen this screen to retry.")
+                icon, label = "info", "Pairing stopped"
+                detail = "Reopen this screen to retry."
             else:
-                ui.heading("Pair the Ethernet port")
-                ui.text("Only needed before the first wired install.")
+                label = "Pair Ethernet"
         elif not status.get("installer"):
-            ui.heading("Set up Ethernet install" if self.wired else "Set up USB install")
-            ui.text("Switch to Host mode to use the Ethernet port." if self.wired else
-                    "USB Ethernet is required.")
+            label = "Setting up installer…"
         elif status.get("phase") != "Connected":
-            ui.heading("Connect the Ethernet cable" if self.wired else "Connect the USB cable")
-            ui.text("Connect directly to your paired computer." if self.wired else
-                    "Use the right USB-C port in Slave mode.")
+            label = "Connect Ethernet cable" if self.wired else "Connect USB-C (right)"
         else:
-            ui.heading("Waiting for an offer")
-            ui.text("Keep this screen open. New offers appear here automatically.")
-        if self.message:
-            ui.text(self.message)
-        elif result and result != "Installing…":
-            ui.text(result)
+            icon, label = "download", "Waiting for an offer"
+        detail = detail or self.message or result
+        if detail:
+            ui.heading(label)
+            ui.text(detail)
+        else:
+            ui.message(icon, label)
 
     def open_installer(self, cx, wired=False):
         self.wired = wired
@@ -606,11 +601,16 @@ class UsbEth(g.Page):
         if (self.view != "installer" or not cx.in_front or self.dialog_open
                 or offer["offer"] in self.seen_offers):
             return
-        if offer.get("approved") is False:
-            if offer["key"] not in self.denied_keys:
-                self.trust_offer = offer
-                self.message = ""
-                self.goto(cx, "trust")
+        unapproved = offer.get("approved") is False
+        if unapproved and offer["key"] in self.denied_keys:
+            return
+        if offer["offer"] not in self.chimed_offers:
+            self.chimed_offers.append(offer["offer"])
+            cx.sound(g.Sound.NOTICE)
+        if unapproved:
+            self.trust_offer = offer
+            self.message = ""
+            self.goto(cx, "trust")
             return
         self.seen_offers.add(offer["offer"])
         self.dialog_open = True
