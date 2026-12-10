@@ -1,25 +1,35 @@
-"""Fixed-address, paired-peer DHCP policy for the direct Ethernet prototype.
-
-This module emits config only. It never reconfigures the host network and
-is not enabled or packaged by the USB controller yet.
-"""
+"""Fixed-address, paired-peer DHCP and private relay client."""
 import re
+import socket
+from pathlib import Path
 
-from cable import DirectEthernetHTTP as transport
+from cable import DirectEthernetHTTP as transport, Invalid
+
+CONFIG = Path("/etc/usbtools/direct-ethernet.json")
+RELAY = Path("/run/usbeth-wired/relay.sock")
+SERVICE = "usbtools-wired.service"
 
 
-def dhcp_config(peer_mac):
-    if not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", peer_mac):
-        raise ValueError("Expected the peer wired port's MAC address.")
-    if int(peer_mac[:2], 16) & 1 or peer_mac == "00:00:00:00:00:00":
+def mac_address(value):
+    if not isinstance(value, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", value):
+        raise ValueError("Expected a hardware address.")
+    if int(value[:2], 16) & 1 or value == "00:00:00:00:00:00":
         raise ValueError("Expected a unicast hardware address.")
-    interface = transport.iface.rstrip(bytes(1)).decode("ascii")
+    return value.lower()
+
+
+def dhcp_config(peer_mac, interface=None):
+    mac = mac_address(peer_mac)
+    if interface is None:
+        interface = transport.iface.rstrip(b"\0").decode("ascii")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface):
+        raise ValueError("Invalid Ethernet interface name.")
     return f"""port=0
 interface={interface}
 except-interface=lo
 bind-interfaces
 dhcp-range={transport.device_ip},static,255.255.255.252,1h
-dhcp-host={peer_mac.lower()},id:*,{transport.host_ip}
+dhcp-host={mac},id:*,{transport.host_ip}
 dhcp-ignore=tag:!known
 dhcp-lease-max=1
 leasefile-ro
@@ -29,3 +39,39 @@ dhcp-option=option:dns-server
 dhcp-option=12
 user=nobody
 """
+
+
+def phase():
+    try:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(.35)
+            sock.connect(str(RELAY))
+            sock.sendall(b"status\n")
+            with sock.makefile("rb") as stream:
+                return {b"connected\n": "Connected", b"waiting\n": "Waiting"}.get(stream.readline(24), "Off")
+    except OSError:
+        return "Off"
+
+
+def retrieve(name, path, limit):
+    try:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(15)
+            sock.connect(str(RELAY))
+            sock.sendall(name.encode("ascii") + b"\n")
+            with sock.makefile("rb") as data:
+                header = data.readline(16)
+                if header in (b"", b"unavailable\n"):
+                    raise Invalid("Could not read an offer from the Ethernet host.")
+                if not re.fullmatch(rb"[0-9]{1,9}\n", header) or not 0 < int(header) <= limit:
+                    raise Invalid("The host did not offer a valid cable package.")
+                remaining = int(header)
+                with path.open("xb") as output:
+                    while remaining:
+                        block = data.read(min(remaining, 65536))
+                        if not block:
+                            raise Invalid("Ethernet transfer ended early.")
+                        output.write(block)
+                        remaining -= len(block)
+    except OSError:
+        raise Invalid("Could not read an offer from the Ethernet host.") from None

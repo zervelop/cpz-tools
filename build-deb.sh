@@ -17,7 +17,7 @@ doc="$r/usr/share/doc/$pkg"
 install -d "$root/control" "$launch/applications" "$launch/bin" "$launch/share/images" "$app/vendor/gh0st_app" "$doc" dist
 install -m0644 app.py client.py "$app/"
 install -d "$r/usr/lib/$pkg" "$r/usr/lib/systemd/system" "$r/etc/pam.d" "$r/usr/lib/NetworkManager/conf.d"
-install -m0644 system/usbeth.py system/cable.py system/dhcp.conf "$r/usr/lib/$pkg/"
+install -m0644 system/usbeth.py system/cable.py system/wired.py system/wired-session.py system/dhcp.conf "$r/usr/lib/$pkg/"
 install -m0644 system/*.socket system/*.service "$r/usr/lib/systemd/system/"
 install -m0644 system/90-usbeth-unmanaged.conf "$r/usr/lib/NetworkManager/conf.d/"
 install -m0644 system/pam "$r/etc/pam.d/$pkg"
@@ -26,7 +26,7 @@ install -m0644 "$kit"/python/gh0st_app/*.py "$kit/python/gh0st_app/py.typed" "$k
 install -m0644 "$launcher.desktop" "$launch/applications/"
 install -m0644 icon.png "$launch/share/images/$launcher.png"
 install -m0644 "$kit/NOTICES.txt" "$doc/gh0st-app-NOTICES.txt"
-install -m0644 README.md "$doc/README.md"
+install -m0644 README.md docs/direct-ethernet.md "$doc/"
 install -m0644 control "$root/control/control"
 cat > "$launch/bin/$launcher" <<'EOF'
 #!/bin/sh

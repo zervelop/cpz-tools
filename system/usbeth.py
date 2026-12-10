@@ -20,6 +20,7 @@ import tempfile
 # -I omits the script directory; only load our installed companion module.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cable
+import wired
 
 CONFIG = Path("/sys/kernel/config/usb_gadget")
 GADGET = CONFIG / "zervelop-usbeth"
@@ -328,20 +329,47 @@ def require_installer():
         raise Problem("Connect the USB Ethernet cable first.")
 
 
-def preview():
+def prepare_wired():
+    if not KEY.is_file():
+        raise Problem("No trusted cable signing key is configured.")
+    if not wired.CONFIG.is_file():
+        raise Problem("The Ethernet port and host must be paired first.")
+    if read(GADGET / "UDC"):
+        raise Problem("Turn off USB Ethernet and switch the Cardputer to Host mode.")
+    p = run(SYSTEMCTL, "--no-ask-password", "start", wired.SERVICE, allow=True)
+    if p.returncode:
+        raise Problem("Could not open the Ethernet port. Check Host mode and make sure the port is not in use.")
+
+
+def stop_wired():
+    p = run(SYSTEMCTL, "--no-ask-password", "stop", wired.SERVICE, allow=True)
+    if p.returncode:
+        raise Problem("Could not stop the Ethernet session.")
+
+
+def transport_for(use_wired):
+    if use_wired:
+        if wired.phase() != "Connected":
+            raise Problem("Connect the Ethernet cable first.")
+        return wired.retrieve
     require_installer()
+    return cable.retrieve
+
+
+def preview(use_wired=False):
+    retrieve = transport_for(use_wired)
     with tempfile.TemporaryDirectory(dir=RUN) as tmp:
         folder = Path(tmp)
-        cable.retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
-        cable.retrieve("manifest.sig", folder / "manifest.sig", 64)
+        retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
+        retrieve("manifest.sig", folder / "manifest.sig", 64)
         m = cable.verify(folder, KEY)
         check_installed_version(m)
         return {"package": m["package"], "version": m["version"],
                 "self_update": cable.is_self_update(m), "offer": cable.offer_id(folder)}
 
 
-def queue_install(offer):
-    require_installer()
+def queue_install(offer, use_wired=False):
+    retrieve = transport_for(use_wired)
     if not isinstance(offer, str) or not re.fullmatch(r"[0-9a-f]{64}", offer):
         raise Problem("Invalid offer. Preview the package again.")
     stage = RUN / "install-ready"
@@ -350,13 +378,13 @@ def queue_install(offer):
         raise Problem("A cable install is already queued.")
     with tempfile.TemporaryDirectory(dir=RUN) as tmp:
         folder = Path(tmp)
-        cable.retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
-        cable.retrieve("manifest.sig", folder / "manifest.sig", 64)
+        retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
+        retrieve("manifest.sig", folder / "manifest.sig", 64)
         m = cable.verify(folder, KEY)
         if cable.offer_id(folder) != offer:
             raise Problem("The offer changed. Preview the package again.")
         check_installed_version(m)
-        cable.retrieve("app.deb", folder / "app.deb", m["bytes"])
+        retrieve("app.deb", folder / "app.deb", m["bytes"])
         cable.inspect_deb(folder, m)
         put(folder / "approved-offer", offer)
         (RUN / "install-result").unlink(missing_ok=True)
@@ -450,6 +478,8 @@ def stop():
 
 
 def start():
+    if wired.phase() != "Off":
+        raise Problem("Close the direct Ethernet installer before starting USB Ethernet.")
     if read(GADGET / "UDC"):
         raise Problem("USB Ethernet is already enabled.")
     hint = availability()
@@ -509,7 +539,9 @@ def link_phase(state, carrier):
 
 
 def status():
-    extras = {"install_result": ("Installing…" if (RUN / "install-ready").exists()
+    wired_phase = wired.phase()
+    extras = {"wired": {"paired": wired.CONFIG.is_file(), "phase": wired_phase,
+                         "installer": wired_phase != "Off"},"install_result": ("Installing…" if (RUN / "install-ready").exists()
                                   else read(RUN / "install-result")),
               "installer": (RUN / "installer").exists(), "trusted": KEY.is_file(),
               "dhcp_wanted": dhcp_wanted()}
@@ -577,21 +609,24 @@ def request(conn, user):
     action = obj.get("action")
     if action == "status" and set(obj) == {"action"}:
         return status()
-    if action == "preview" and set(obj) == {"action"}:
-        return {"preview": preview()}
+    if action in ("preview", "wired-preview") and set(obj) == {"action"}:
+        return {"preview": preview(use_wired=action == "wired-preview")}
+    if action == "wired-cancel" and set(obj) == {"action"}:
+        stop_wired()
+        return status()
     if action == "installer-cancel" and set(obj) == {"action"}:
         cancel_installer()
         return status()
-    changes = {"enable": start, "disable": stop, "installer-prepare": prepare_installer,
+    changes = {"wired-prepare": prepare_wired, "enable": start, "disable": stop, "installer-prepare": prepare_installer,
                "dhcp-on": lambda: dhcp_preference(True), "dhcp-off": lambda: dhcp_preference(False),
                "installer-on": lambda: installer_toggle(True), "installer-off": lambda: installer_toggle(False)}
     if isinstance(action, str) and action in changes and set(obj) == {"action", "password"}:
         authenticate(user, obj["password"])
         changes[action]()
         return status()
-    if action == "install" and set(obj) == {"action", "password", "offer"}:
+    if action in ("install", "wired-install") and set(obj) == {"action", "password", "offer"}:
         authenticate(user, obj["password"])
-        queue_install(obj["offer"])
+        queue_install(obj["offer"], use_wired=action == "wired-install")
         return status()
     raise Problem("Invalid request.")
 

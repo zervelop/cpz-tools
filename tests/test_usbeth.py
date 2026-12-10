@@ -120,7 +120,7 @@ class UsbEth(unittest.TestCase):
             queue.assert_not_called()
             auth.side_effect = None
             self.request({"action": "install", "password": "fixture", "offer": "0" * 64})
-            queue.assert_called_once_with("0" * 64)
+            queue.assert_called_once_with("0" * 64, use_wired=False)
 
     def test_install_setup_auth_and_cancel_only_narrows_permission(self):
         with (patch.object(u, "authenticate") as auth, patch.object(u, "prepare_installer") as prepare,

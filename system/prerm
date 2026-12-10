@@ -2,6 +2,6 @@
 set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl disable --now usbeth.socket
-    systemctl stop 'usbeth@*.service'
+    systemctl stop 'usbeth@*.service' usbtools-wired.service
     systemctl start usbeth-cleanup.service
 fi

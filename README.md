@@ -90,3 +90,5 @@ versions are rejected. No SSH or new listener is required.
 
 The build uses the Gh0st ARM64 SDK v1. The packet test isolates its virtual
 links from the host. No system-wide network rules are changed.
+
+For the built-in RJ45 installer, see [Direct Ethernet](docs/direct-ethernet.md).

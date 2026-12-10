@@ -20,7 +20,7 @@ class Views(unittest.TestCase):
             self.page.link = status
             items = self.page.rows()
             self.assertEqual([row._label for row, _ in items],
-                             ["Ethernet", "Install via USB"])
+                             ["Ethernet", "Install via USB", "Install via Ethernet"])
             self.assertEqual(items[0][0]._value, status.get("phase", "Checking…"))
             self.assertTrue(items[0][1])
 
@@ -101,6 +101,23 @@ class Views(unittest.TestCase):
         with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
             self.page.back(cx)
             issue.assert_called_once_with(cx, "installer-cancel")
+        self.assertEqual(self.page.view, "status")
+
+    def test_wired_requires_pairing_and_backs_out_without_touching_usb(self):
+        self.page.view, self.page.wired = "installer", True
+        self.page.link = {"trusted": True, "installer": True, "phase": "Connected"}
+        cx, ui = Mock(in_front=True), Mock()
+        self.page.draw(ui)
+        ui.heading.assert_called_once_with("Pair the Ethernet port")
+        self.page.advance_installer(cx)
+        cx.ask.assert_not_called()
+        self.page.link["wired"] = {"paired": True, "installer": True, "phase": "Connected"}
+        with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
+            self.page.advance_installer(cx)
+            issue.assert_called_once_with(cx, "wired-preview")
+            issue.reset_mock()
+            self.page.back(cx)
+            issue.assert_called_once_with(cx, "wired-cancel")
         self.assertEqual(self.page.view, "status")
 
     def test_diagnostics_are_on_the_connection_page(self):

@@ -3,5 +3,8 @@ set -e
 if [ "$1" = upgrade ] && [ -d /run/systemd/system ]; then
     # Reset the old network configuration before replacing its controller.
     systemctl stop usbeth.socket 'usbeth@*.service'
+    if [ -f /usr/lib/systemd/system/usbtools-wired.service ]; then
+        systemctl stop usbtools-wired.service
+    fi
     systemctl start usbeth-cleanup.service
 fi
