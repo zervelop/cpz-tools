@@ -27,14 +27,14 @@ class UsbEth(g.Page):
         self.message = ""
 
     def title(self):
-        return {"status":"USB Tools", "peers":"USB peers", "guide":"Cable setup",
-                "details":"Link details"}[self.view]
+        return {"status": "USB Tools", "installer": "Cable Installer",
+                "guide": "Cable Setup", "details": "Connection"}[self.view]
 
     def icon(self):
         return "network"
 
     def about(self):
-        return "Private USB-C cable link with automatic IPv4 for one host. Use Slave mode. No SSH, sharing or forwarding is enabled."
+        return "Manage USB Ethernet, automatic addressing and signed cable installs."
 
     def start(self, cx):
         self.refresh(cx)
@@ -73,43 +73,51 @@ class UsbEth(g.Page):
 
     def rows(self):
         s = self.link
-        if self.view == "peers":
-            return [(g.Row.info(p["ip"], p["state"], note=p["mac"]), None)
-                    for p in s.get("peers", [])] or [
-                    (g.Row.info("No peers seen", "", note="Ping from the host first."), None)]
+        ethernet = s.get("enabled", False)
+        ready = s.get("can_toggle", False)
+        installer = s.get("installer", False)
+        dhcp = s.get("dhcp", False)
+        phase = s.get("phase", "Checking…")
+        if self.view == "installer":
+            blocked = ("Turn on Ethernet first" if not ethernet else
+                       "No trusted key" if not s.get("trusted") else "")
+            search_blocked = ("Turn on Cable Installer" if not installer else
+                              "Connect the cable first" if phase != "Connected" else "")
+            return [
+                (g.Row.link("Cable Installer", value="On" if installer else "Off",
+                            icon="power", disabled=blocked),
+                 None if blocked else lambda cx: self.feature(cx, "installer", "Cable Installer", installer)),
+                (g.Row.link("Check for an app", icon="search", disabled=search_blocked),
+                 None if search_blocked else lambda cx: self.issue(cx, "preview")),
+                (g.Row.info("Last install", "", note=s.get("install_result") or "No installs this session"),
+                 None),
+            ]
         if self.view == "details":
-            return [(g.Row.info("Interface", "usbeth0"), None),
-                    (g.Row.info("USB speed", s.get("speed") or "—"), None),
-                    (g.Row.info("Device MAC", s.get("mac") or "—"), None),
-                    (g.Row.info("RX", size(s.get("rx_bytes", 0))), None),
-                    (g.Row.info("TX", size(s.get("tx_bytes", 0))), None),
-                    (g.Row.info("Firewall", "Active" if s.get("firewall") else "—"), None),
-                    (g.Row.info("DHCP", "Active" if s.get("dhcp") else
-                                "Unavailable" if s.get("enabled") else "Off"), None)]
-        can = s.get("can_toggle", False)
-        toggled = s.get("enabled", False)
-        cleanup = s.get("stale", False)
-        disabled = "" if can else (s.get("hint") or "Waiting for USB helper")
-        return [(g.Row.link(("Clear stalled link" if cleanup else
-                            "Turn off USB Ethernet" if toggled else "Turn on USB Ethernet"),
-                            icon="power", disabled=disabled), self.toggle if can else None),
-                (g.Row.info("Link", s.get("phase", "Checking…"), note=s.get("hint", "")), None),
-                (g.Row.info("Cardputer IP", ", ".join(s.get("addresses", [])) or "—"), None),
-                (g.Row.link("DHCP server", value="On" if s.get("dhcp") else "Off",
-                            disabled="" if toggled else "Enable Ethernet first."),
-                 lambda cx: self.feature(cx, "dhcp", "DHCP server", s.get("dhcp"))),
-                (g.Row.link("Cable Installer", value="On" if s.get("installer") else "Off",
-                            disabled=("Enable Ethernet first." if not toggled else
-                                      "No trusted key" if not s.get("trusted") else "")),
-                 lambda cx: self.feature(cx, "installer", "Cable Installer", s.get("installer"))),
-                (g.Row.link("Check for offered app",
-                            disabled="" if s.get("installer") else "Enable Cable Installer first."),
-                 lambda cx: self.issue(cx, "preview")),
-                *(([(g.Row.info("Install", s["install_result"]), None)] if s.get("install_result") else [])),
-                (g.Row.link("USB peers", value=str(len(s.get("peers", []))), icon="network"),
-                 lambda cx: self.goto(cx, "peers")),
-                (g.Row.link("Link details", icon="info"), lambda cx: self.goto(cx, "details")),
-                (g.Row.link("Cable setup", icon="settings"), lambda cx: self.goto(cx, "guide"))]
+            addresses = ", ".join(s.get("addresses", []))
+            peers = s.get("peers", [])
+            return [
+                (g.Row.info("Link", phase), None),
+                (g.Row.info("Cardputer", addresses or "—"), None),
+                (g.Row.info("USB peer", peers[0]["ip"] if peers else "Not detected",
+                            note=peers[0]["mac"] if peers else ""), None),
+                (g.Row.info("Speed", s.get("speed") or "—"), None),
+                (g.Row.info("Traffic", f"↓ {size(s.get('rx_bytes', 0))}  ↑ {size(s.get('tx_bytes', 0))}"),
+                 None),
+                (g.Row.info("Firewall", "Active" if s.get("firewall") else "—"), None),
+            ]
+        title = "Clear stalled link" if s.get("stale") else "Ethernet"
+        details = s.get("hint") or "Checking USB controller…"
+        return [
+            (g.Row.link(title, value=phase, icon="network", disabled="" if ready else details),
+             self.toggle if ready else None),
+            (g.Row.link("DHCP server", value="On" if dhcp else "Off", icon="settings",
+                        disabled="" if ethernet else "Turn on Ethernet first"),
+             (lambda cx: self.feature(cx, "dhcp", "DHCP server", dhcp)) if ethernet else None),
+            (g.Row.link("Install apps", value="On" if installer else "Off", icon="download"),
+             lambda cx: self.goto(cx, "installer")),
+            (g.Row.link("Connection", icon="info"), lambda cx: self.goto(cx, "details")),
+            (g.Row.link("Cable setup", icon="help-circle"), lambda cx: self.goto(cx, "guide")),
+        ]
 
     def draw(self, ui):
         if self.view == "guide":

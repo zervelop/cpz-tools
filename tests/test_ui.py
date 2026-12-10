@@ -1,0 +1,48 @@
+"""Exercise view construction with the actual Gh0st SDK row API."""
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("usbtools_app", Path(__file__).resolve().parents[1] / "app.py")
+app = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(app)
+
+
+class Views(unittest.TestCase):
+    def setUp(self):
+        with patch.object(app.g, "List", return_value=object()):
+            self.page = app.UsbEth()
+
+    def test_home_is_a_short_summary_even_when_connected(self):
+        for status in ({}, {"enabled": True, "dhcp": True, "phase": "Connected",
+                            "can_toggle": True, "installer": True, "install_result": "Installed."}):
+            self.page.link = status
+            items = self.page.rows()
+            self.assertEqual([row._label for row, _ in items],
+                             ["Ethernet", "DHCP server", "Install apps", "Connection", "Cable setup"])
+            self.assertEqual(items[0][0]._value, status.get("phase", "Checking…"))
+            self.assertEqual(bool(items[1][1]), bool(status))
+
+    def test_offer_action_only_available_on_a_connected_and_enabled_installer(self):
+        self.page.view = "installer"
+        for installer, phase, expected in (
+            (False, "Connected", False), (True, "Waiting for cable", False), (True, "Connected", True)
+        ):
+            self.page.link = {"enabled": True, "installer": installer, "trusted": True, "phase": phase}
+            rows = self.page.rows()
+            self.assertEqual(bool(rows[1][1]), expected)
+            self.assertEqual(rows[2][0]._note, "No installs this session")
+
+    def test_diagnostics_are_on_the_connection_page(self):
+        self.page.view = "details"
+        self.page.link = {"phase": "Connected", "peers": [{"ip": "172.31.254.1", "mac": "02:11:22:33:44:55"}],
+                          "addresses": ["172.31.254.2/30"], "firewall": True, "rx_bytes": 1024}
+        values = {row._label: row._value for row, _ in self.page.rows()}
+        self.assertEqual(values["USB peer"], "172.31.254.1")
+        self.assertEqual(values["Cardputer"], "172.31.254.2/30")
+        self.assertEqual(values["Firewall"], "Active")
+
+
+if __name__ == "__main__":
+    unittest.main()

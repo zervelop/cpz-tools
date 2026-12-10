@@ -6,7 +6,7 @@ remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
 ## USB Ethernet
 
-Install with `sudo apt install ./usbtools_0.3.0_arm64.deb`. It needs
+Install with `sudo apt install ./usbtools_0.3.1_arm64.deb`. It needs
 `dnsmasq-base` (not the system-wide dnsmasq service) and `openssl`.
 
 Eject any attached Cardputer USB storage, switch to **Slave**, and connect the
@@ -51,8 +51,8 @@ It serves only the manifest, its signature, and a fixed copy of that package.
 If the host firewall blocks the port, allow it only on this USB interface
 from `172.31.254.2`, not on LAN/Tailscale.
 
-On the Cardputer, turn on **Cable Installer**, choose **Check for offered
-app**, review the signed name and version, and confirm with the device
+On the Cardputer, open **Install apps**, turn on **Cable Installer**, then
+choose **Check for an app**, review the signed name and version, and confirm with the device
 password. The Cardputer initiates all connections; it doesn't open an SSH
 or upload listener. It verifies the pinned signature, approved manifest,
 size, SHA-256 and Debian metadata. It refuses downgrades and won't upgrade
