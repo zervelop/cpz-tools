@@ -53,8 +53,9 @@ class UsbEth(g.Page):
     def title(self):
         return {"status": "zervelop tools", "installer": self.install_title(),
                 "ethernet": "Ethernet", "details": "Connection details",
-                "trust": "Allow this key?", "trust-key": "Key fingerprint",
-                "pair-review": "Pair computer?", "keys": "Approved computers", "key": "Signing key"}[self.view]
+                "trust": "Install from new key?", "trust-key": "Key fingerprint",
+                "pair-review": "Pair computer?", "keys": "Approved computers", "key": "Signing key",
+                "paired-ethernet": "Paired Ethernet computer"}[self.view]
 
     def install_title(self):
         return "Install via Ethernet" if self.wired else "Install via USB"
@@ -104,7 +105,7 @@ class UsbEth(g.Page):
         self.goto(cx, "details")
 
     def refresh(self, cx):
-        if not self.dialog_open and self.view in ("status", "details", "ethernet", "installer"):
+        if not self.dialog_open and self.view in ("status", "details", "ethernet", "installer", "paired-ethernet"):
             self.issue(cx, "status")
 
     def goto(self, cx, view):
@@ -120,6 +121,31 @@ class UsbEth(g.Page):
         self.message = ""
         self.goto(cx, "keys")
         self.issue(cx, "keys")
+
+    def show_paired_ethernet(self, cx):
+        self.message = ""
+        self.goto(cx, "paired-ethernet")
+        self.refresh(cx)
+
+    def forget_paired_ethernet(self, cx):
+        mac = self.link.get("wired", {}).get("paired_mac")
+        if not mac or self.dialog_open:
+            return
+
+        def authorised(cx, answer):
+            self.dialog_open = False
+            if answer.yes and self.view == "paired-ethernet":
+                self.issue(cx, "wired-forget", mac=mac, password=answer.text)
+
+        def agreed(cx, answer):
+            if answer.yes:
+                cx.ask(g.Dialog.device_password(), authorised)
+            else:
+                self.dialog_open = False
+
+        self.dialog_open = True
+        cx.ask(g.Dialog.confirm("Forget Ethernet pairing?", mac + " will need to pair again.",
+                                yes="Forget", danger=True), agreed)
 
     def show_key(self, cx, entry):
         self.focus_key = entry
@@ -140,9 +166,9 @@ class UsbEth(g.Page):
         def authorised(cx, answer):
             self.dialog_open = False
             if answer.yes and self.view == "installer":
-                action = "trust-" + choice
-                self.issue(cx, self.install_action(action, "wired-" + action),
-                           offer=offer["offer"], password=answer.text)
+                self.seen_offers.add(offer["offer"])
+                self.issue(cx, self.install_action("install", "wired-install"),
+                           offer=offer["offer"], password=answer.text, trust=choice)
             else:
                 self.denied_keys.add(offer["key"])
 
@@ -170,8 +196,8 @@ class UsbEth(g.Page):
         if self.view == "trust":
             return [
                 (g.Row.link("Deny", icon="close"), lambda cx: self.decide_trust(cx, "deny")),
-                (g.Row.link("Allow once", icon="check"), lambda cx: self.decide_trust(cx, "once")),
-                (g.Row.link("Always allow", icon="key"), lambda cx: self.decide_trust(cx, "always")),
+                (g.Row.link("Install once", icon="check"), lambda cx: self.decide_trust(cx, "once")),
+                (g.Row.link("Trust key & install", icon="key"), lambda cx: self.decide_trust(cx, "always")),
                 (g.Row.link("View fingerprint"), lambda cx: self.goto(cx, "trust-key")),
             ]
         if self.view == "pair-review":
@@ -181,8 +207,24 @@ class UsbEth(g.Page):
                 (g.Row.info("Wired MAC", self.pair_peer or "—"), None),
             ]
         if self.view == "keys":
-            return [(g.Row.link(e["name"], value=e["key"][:8]),
-                     lambda cx, entry=e: self.show_key(cx, entry)) for e in self.computers]
+            return [(g.Row.link("Paired Ethernet computer", icon="network"), self.show_paired_ethernet)] + [
+                (g.Row.link(e["name"], value=e["key"][:8]),
+                 lambda cx, entry=e: self.show_key(cx, entry)) for e in self.computers]
+        if self.view == "paired-ethernet":
+            state = self.link.get("wired")
+            if state is None:
+                return []
+            if not state.get("paired"):
+                return [(g.Row.link("Pair a computer", icon="network"),
+                         lambda cx: self.open_installer(cx, wired=True))]
+            mac = state.get("paired_mac")
+            rows = [
+                (g.Row.info("Wired MAC", mac or "Unavailable"), None),
+                (g.Row.info("Installer", state.get("phase", "Off")), None),
+            ]
+            if mac and not state.get("pairing_managed"):
+                rows.append((g.Row.link("Forget pairing", icon="close"), self.forget_paired_ethernet))
+            return rows
         if self.view == "key":
             return [(g.Row.link("Forget key", icon="close"), self.forget_key)]
         s = self.link
@@ -229,6 +271,10 @@ class UsbEth(g.Page):
         if self.view == "installer":
             self.draw_installer(ui)
             return
+        if self.view == "trust" and self.trust_offer:
+            offer = self.trust_offer
+            name = "zervelop tools" if offer.get("self_update") else offer["package"]
+            ui.text(f"{name} {offer['version']}")
         if self.view == "trust-key" and self.trust_offer:
             offer = self.trust_offer
             ui.heading(offer["computer"])
@@ -242,7 +288,15 @@ class UsbEth(g.Page):
             ui.text(fingerprint[:35])
             ui.text(fingerprint[36:])
         elif self.view == "keys" and not self.computers and not self.id:
-            ui.text("No approved computers.")
+            ui.text("No approved signing keys.")
+        elif self.view == "paired-ethernet":
+            state = self.link.get("wired")
+            if state is None:
+                ui.text("Checking Ethernet pairing…")
+            elif not state.get("paired"):
+                ui.text("No computer is paired to RJ45.")
+            elif state.get("pairing_managed"):
+                ui.text("Managed by the system administrator.")
         if self.message:
             ui.text(self.message)
         ui.list(self.list, [row for row, _ in self.rows()])
@@ -419,7 +473,8 @@ class UsbEth(g.Page):
         if self.view == "trust":
             self.decide_trust(cx, "deny")
             return False
-        if self.view == "key":
+        if self.view in ("key", "paired-ethernet"):
+            self.message = ""
             self.goto(cx, "keys")
             return False
         if self.view == "installer":
@@ -551,7 +606,9 @@ class UsbEth(g.Page):
                         self.poll(cx)
                     if action in INSTALL_ACTIONS and self.link.get("install_result") != "Installing…":
                         cx.toast(self.link.get("install_result") or "Install queued.")
-                    if action == "status" and self.view != "installer":
+                    if action == "wired-forget":
+                        cx.toast("Ethernet pairing forgotten.")
+                    if action == "status" and self.view not in ("installer", "paired-ethernet"):
                         self.message = ""
             elif action in ("preview", "wired-preview"):
                 error = answer.get("error", "")

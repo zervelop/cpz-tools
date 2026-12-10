@@ -404,6 +404,31 @@ def stop_wired():
     pairing.ERROR.unlink(missing_ok=True)
 
 
+def paired_computer(config):
+    try:
+        with config.open("rb") as file:
+            raw = file.read(2049)
+        if len(raw) <= 2048:
+            saved = json.loads(raw)
+            if isinstance(saved, dict):
+                return wired.mac_address(saved.get("peer_mac"))
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def forget_wired(mac):
+    config = pairing.config_for(STATE)
+    if config != STATE / "direct-ethernet.json":
+        raise Problem("This pairing is managed by the system administrator.")
+    if not isinstance(mac, str) or paired_computer(config) != mac:
+        raise Problem("The paired computer changed. Check the current entry.")
+    if (RUN / "install-ready").exists():
+        raise Problem("Wait for the installation to finish before unpairing.")
+    stop_wired()
+    config.unlink()
+
+
 def transport_for(use_wired):
     if use_wired:
         if wired.phase() != "Connected":
@@ -445,7 +470,7 @@ def approve_signer(offer, use_wired, remember):
             book.grant_once(token, use_wired, m["expires"])
 
 
-def queue_install(offer, use_wired=False, progress=None):
+def queue_install(offer, use_wired=False, progress=None, trust=None):
     retrieve = transport_for(use_wired)
     if not isinstance(offer, str) or not keys.KEY_ID.fullmatch(offer):
         raise Problem("Invalid offer. Preview the package again.")
@@ -455,12 +480,12 @@ def queue_install(offer, use_wired=False, progress=None):
         raise Problem("A cable install is already queued.")
     with tempfile.TemporaryDirectory(dir=RUN) as tmp:
         folder = Path(tmp)
-        m, fingerprint, _, token = keys.read_offer(folder, retrieve, KEY)
+        m, fingerprint, label, token = keys.read_offer(folder, retrieve, KEY)
         if token != offer:
-            raise Problem("The offer changed. Preview the package again.")
+            raise Problem("The offer or signing key changed. Preview the package again.")
         book = approvals()
         once = fingerprint not in book.approved()
-        if once and not book.allowed_once(token, use_wired):
+        if once and trust not in ("once", "always") and not book.allowed_once(token, use_wired):
             raise Problem("Approve this computer's key before installing.")
         check_installed_version(m)
         if progress is None:
@@ -471,6 +496,8 @@ def queue_install(offer, use_wired=False, progress=None):
             retrieve("app.deb", folder / "app.deb", m["bytes"], progress=report)
         # Signed length and hash validation still gate all installation.
         cable.inspect_deb(folder, m)
+        if once and trust == "always":
+            book.remember(fingerprint, label)
         if once:
             book.clear(use_wired)
         put(folder / "approved-offer", token)
@@ -663,7 +690,11 @@ def status():
     udc = read(GADGET / "UDC")
     proposal = pairing.candidate()
     stage = RUN / "install-ready"
-    extras = {"wired": {"paired": pairing.config_for(STATE).is_file(), "phase": wired_phase,
+    config = pairing.config_for(STATE)
+    paired = config.is_file()
+    extras = {"wired": {"paired": paired, "phase": wired_phase,
+                         "paired_mac": paired_computer(config) if paired else None,
+                         "pairing_managed": paired and config != STATE / "direct-ethernet.json",
                          "pairing": (pairing.PAIR_RUN / "active").is_file(),
                          "installer": wired_phase != "Off", "mode": usb_role(),
                          "usb_active": bool(udc),
@@ -755,6 +786,10 @@ def request(conn, user, progress=None):
     if action == "installer-cancel" and set(obj) == {"action"}:
         cancel_installer()
         return status()
+    if action == "wired-forget" and set(obj) == {"action", "mac", "password"}:
+        authenticate(user, obj["password"])
+        forget_wired(obj["mac"])
+        return status()
     if action == "wired-pair-confirm" and set(obj) == {"action", "ticket", "password"}:
         authenticate(user, obj["password"])
         finish_pair(obj["ticket"])
@@ -768,9 +803,13 @@ def request(conn, user, progress=None):
         return status()
     if action in ("install", "wired-install"):
         fields = {"action", "password", "offer"}
-        if set(obj) == fields or (set(obj) == fields | {"progress"} and obj["progress"] is True):
+        if (fields <= set(obj) <= fields | {"progress", "trust"}
+                and ("progress" not in obj or obj["progress"] is True)
+                and ("trust" not in obj or obj["trust"] in ("once", "always"))):
             authenticate(user, obj["password"])
             opts = {"progress": progress} if obj.get("progress") else {}
+            if "trust" in obj:
+                opts["trust"] = obj["trust"]
             queue_install(obj["offer"], use_wired=action == "wired-install", **opts)
             return status()
     raise Problem("Invalid request.")

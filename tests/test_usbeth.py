@@ -20,6 +20,44 @@ class UsbEth(unittest.TestCase):
             c.sendall(json.dumps(obj).encode()+b"\n")
             return u.request(s, "fixture")
 
+    def test_forget_wired_requires_password_and_current_peer(self):
+        mac = "02:00:00:00:00:03"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = root / "direct-ethernet.json"
+            config.write_text(json.dumps({"peer_mac": mac}))
+            signers = root / "signers.json"
+            signers.write_text("unchanged")
+            with (patch.object(u, "STATE", root), patch.object(u, "RUN", root),
+                  patch.object(u.wired, "CONFIG", root / "external.json"),
+                  patch.object(u, "status", return_value={"wired": {"paired": False}}),
+                  patch.object(u, "stop_wired") as stop, patch.object(u, "authenticate") as auth):
+                request = {"action": "wired-forget", "mac": mac, "password": "fixture"}
+                auth.side_effect = u.Problem("Wrong password.")
+                with self.assertRaisesRegex(u.Problem, "Wrong password"):
+                    self.request(request)
+                auth.side_effect = None
+                with self.assertRaisesRegex(u.Problem, "changed"):
+                    self.request({**request, "mac": "02:00:00:00:00:04"})
+                (root / "install-ready").mkdir()
+                with self.assertRaisesRegex(u.Problem, "installation"):
+                    self.request(request)
+                (root / "install-ready").rmdir()
+                external = root / "external.json"
+                external.write_text(config.read_text())
+                with self.assertRaisesRegex(u.Problem, "system administrator"):
+                    self.request(request)
+                external.unlink()
+                stop.side_effect = u.Problem("Cable still active.")
+                with self.assertRaisesRegex(u.Problem, "still active"):
+                    self.request(request)
+                self.assertTrue(config.is_file())
+                stop.reset_mock(side_effect=True)
+                self.assertEqual(self.request(request), {"wired": {"paired": False}})
+                stop.assert_called_once()
+                self.assertFalse(config.exists())
+                self.assertEqual(signers.read_text(), "unchanged")
+
     def test_pairing_failure_is_read_after_service_stops(self):
         with tempfile.TemporaryDirectory() as folder:
             marker = Path(folder) / "wired-error"
@@ -147,6 +185,16 @@ class UsbEth(unittest.TestCase):
             auth.side_effect = None
             self.request({"action": "install", "password": "fixture", "offer": "0" * 64})
             queue.assert_called_once_with("0" * 64, use_wired=False)
+            queue.reset_mock()
+            auth.side_effect = u.Problem("wrong password")
+            combined = {"action": "wired-install", "password": "wrong",
+                        "offer": "0" * 64, "trust": "always"}
+            with self.assertRaisesRegex(u.Problem, "wrong password"):
+                self.request(combined)
+            queue.assert_not_called()
+            auth.side_effect = None
+            self.request(combined)
+            queue.assert_called_once_with("0" * 64, use_wired=True, trust="always")
 
     def test_install_setup_auth_and_cancel_only_narrows_permission(self):
         with (patch.object(u, "authenticate") as auth, patch.object(u, "prepare_installer") as prepare,
@@ -176,7 +224,7 @@ class UsbEth(unittest.TestCase):
                   patch.object(u, "run", return_value=SimpleNamespace(stdout=b"inactive")),
                   patch.object(u.keys, "read_offer", return_value=({}, "a" * 64, "peer", "1" * 64)),
                   patch.object(u.cable, "retrieve") as retrieve):
-                with self.assertRaisesRegex(u.Problem, "offer changed"):
+                with self.assertRaisesRegex(u.Problem, "offer or signing key changed"):
                     u.queue_install("0" * 64)
                 retrieve.assert_not_called()
                 self.assertFalse((Path(tmp) / "install-ready").exists())

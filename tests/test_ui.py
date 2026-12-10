@@ -31,6 +31,25 @@ class Views(unittest.TestCase):
         ui.progress.assert_called_once_with("Checking dependencies…", 40)
         self.assertEqual(page.id, 0)
 
+    def test_forget_wired_entry_uses_confirmed_mac_and_device_password(self):
+        self.page.view = "keys"
+        self.assertEqual(self.page.rows()[0][0]._label, "Paired Ethernet computer")
+        self.page.view = "paired-ethernet"
+        mac = "02:00:00:00:00:03"
+        self.page.link = {"wired": {"paired": True, "paired_mac": mac, "phase": "Off"}}
+        cx = Mock(in_front=True)
+        with patch.object(self.page, "issue") as issue:
+            self.assertEqual(self.page.rows()[0][0]._value, mac)
+            self.page.rows()[-1][1](cx)
+            cx.ask.call_args.args[1](cx, Mock(yes=True))
+            issue.assert_not_called()
+            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
+            issue.assert_called_once_with(cx, "wired-forget", mac=mac, password="fixture")
+        self.page.link["wired"]["pairing_managed"] = True
+        self.assertEqual(len(self.page.rows()), 2)
+        self.page.link["wired"] = {"paired": False}
+        self.assertEqual(self.page.rows()[0][0]._label, "Pair a computer")
+
     def test_app_title_and_launcher_label(self):
         self.assertEqual(self.page.title(), "zervelop tools")
         desktop = Path(app.__file__).with_name("usbtools.desktop").read_text()
@@ -206,7 +225,7 @@ class Views(unittest.TestCase):
             cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
             issue.assert_called_once_with(cx, "wired-pair-confirm", password="fixture", ticket="abc")
 
-    def test_unknown_signer_is_deny_first_and_never_installs(self):
+    def test_unknown_signer_combines_trust_and_install_after_password(self):
         self.page.view, self.page.wired = "installer", True
         offer = {"package": "fixture", "version": "1", "offer": "a" * 64, "key": "b" * 64,
                  "computer": "Pi4", "approved": False}
@@ -214,11 +233,11 @@ class Views(unittest.TestCase):
         with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
             self.page.approve_offer(cx, offer)
             self.assertEqual(self.page.view, "trust")
-            self.assertEqual([row._label for row, _ in self.page.rows()], ["Deny", "Allow once", "Always allow", "View fingerprint"])
+            self.assertEqual([row._label for row, _ in self.page.rows()], ["Deny", "Install once", "Trust key & install", "View fingerprint"])
             ui = Mock()
             self.page.draw(ui)
             ui.heading.assert_not_called()
-            ui.text.assert_not_called()
+            ui.text.assert_called_once_with("fixture 1")
             ui.list.assert_called_once()
             self.page.rows()[3][1](cx)
             self.assertEqual(self.page.view, "trust-key")
@@ -233,17 +252,30 @@ class Views(unittest.TestCase):
             self.page.rows()[1][1](cx)
             issue.assert_not_called()
             cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
-            issue.assert_called_once_with(cx, "wired-trust-once", offer="a" * 64, password="fixture")
+            issue.assert_called_once_with(cx, "wired-install", offer="a" * 64, password="fixture", trust="once")
+
+    def test_trusted_key_still_prompts_for_install_only(self):
+        self.page.view = "installer"
+        offer = {"package": "fixture", "version": "1", "offer": "a" * 64,
+                 "key": "b" * 64, "computer": "Pi4", "approved": True}
+        cx = Mock(in_front=True)
+        with patch.object(self.page, "issue") as issue:
+            self.page.approve_offer(cx, offer)
+            self.assertEqual(self.page.view, "installer")
+            issue.assert_not_called()
+            cx.ask.call_args.args[1](cx, Mock(yes=True))
+            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
+            issue.assert_called_once_with(cx, "install", offer="a" * 64, password="fixture")
 
     def test_approved_key_management_shows_fingerprint_and_forget(self):
         entry = {"name": "Pi4", "key": "a" * 64}
         self.page.view = "keys"
         self.page.computers = [entry]
         rows = self.page.rows()
-        self.assertEqual(rows[0][0]._label, "Pi4")
+        self.assertEqual(rows[1][0]._label, "Pi4")
         cx = Mock()
         with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
-            rows[0][1](cx)
+            rows[1][1](cx)
             self.assertEqual(self.page.focus_key, entry)
             self.page.rows()[0][1](cx)
             cx.ask.call_args.args[1](cx, Mock(yes=True))

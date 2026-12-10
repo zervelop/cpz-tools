@@ -83,3 +83,12 @@ The tests exercise paired DHCP, refusal of an already configured port,
 the signed package relay, and session shutdown after cable disconnect.
 The latter uses veth devices, not a real Cardputer, so physical hub
 identity, lease acquisition and port restoration still need a hardware test.
+
+### Manage the RJ45 pairing
+
+Open **Approved computers → Paired Ethernet computer** to see the saved wired
+MAC and the installer link status. The port pairs with one computer at a time.
+**Forget pairing** requires the device password, stops the wired session and
+lets you pair another computer. It does not revoke the separate signing key;
+forget that entry under **Approved computers** if you also want to revoke trust.
+An administrator-provisioned pairing is shown as read-only.

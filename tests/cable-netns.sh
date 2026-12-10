@@ -101,22 +101,25 @@ with patch.object(u, "require_link"):
             second = u.preview()
             assert second["offer"] != offer["offer"] and not second["approved"]
             try:
-                u.queue_install(offer["offer"])
+                u.queue_install(offer["offer"], trust="always")
             except u.Problem as error:
-                assert "offer changed" in str(error)
+                assert "changed" in str(error)
             else:
                 raise AssertionError("A new signer reused an old grant")
         assert not u.approvals().allowed_once(offer["offer"], True)
         assert u.approvals().entries() == []
         progress = []
-        u.queue_install(offer["offer"], progress=progress.append)
+        u.approvals().clear(False)
+        u.queue_install(offer["offer"], progress=progress.append, trust="once")
         assert progress[0] == {"download": 0} and progress[-1] == {"download": 100}
         staged = root / "install-ready"
         assert u.read(staged / "progress") == "queued"
         assert u.keys.token_for(staged) == offer["offer"]
         assert u.cable.verify(staged, staged / "signer.der")["package"] == "cable-fixture"
         assert not u.preview()["approved"]
-        u.approve_signer(offer["offer"], False, True)
+        import shutil
+        shutil.rmtree(staged)
+        u.queue_install(offer["offer"], trust="always")
         assert u.approvals().entries()[0]["key"] == offer["key"]
         assert u.preview()["approved"]
         u.approvals().forget(offer["key"])
