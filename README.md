@@ -3,7 +3,7 @@
 The Home Screen lists this app as **zervelop**.
 
 A Gh0st OS 0.7 app for the Cardputer Zero, formerly usbeth. The launcher and
-repository are now **zervelop tools** and **usbtools**. Its Debian package ID
+repository are now **zervelop tools** and **cpz-tools**. Its Debian package ID
 remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
 ## USB Ethernet
