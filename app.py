@@ -12,6 +12,11 @@ import gh0st_app as g
 
 INSTALL_PROGRESS = Path("/run/usbtools-progress/install.json")
 INSTALL_ACTIONS = ("install", "wired-install")
+NO_UPDATE_MESSAGES = {
+    "Could not read an offer from the USB host.",
+    "Could not read an offer from the Ethernet host.",
+    "zervelop tools is already on this version or newer.",
+}
 INSTALL_STEPS = {
     "queued": (0, "Preparing…"),
     "verify": (1, "Verifying package…"),
@@ -411,7 +416,9 @@ class UsbEth(g.Page):
             label = "Connect Ethernet cable" if self.wired else "Connect USB-C (right)"
         else:
             icon, label = "refresh-cw", "Waiting for updates..."
-        detail = detail or self.message or result
+        # The helper keeps a historical install result after reopening the
+        # app. Only the current attempt may show completion information.
+        detail = detail or self.message
         if detail:
             ui.heading(label)
             ui.text(detail)
@@ -674,6 +681,7 @@ class UsbEth(g.Page):
             if ok:
                 result = answer["status"]
                 if action in ("preview", "wired-preview"):
+                    self.message = ""
                     self.approve_offer(cx, result["preview"])
                 elif action in ("keys", "forget-key"):
                     self.computers = result["keys"]
@@ -698,9 +706,8 @@ class UsbEth(g.Page):
                         self.message = ""
             elif action in ("preview", "wired-preview"):
                 error = answer.get("error", "")
-                # No host offering a package is the normal waiting state.
-                self.message = "" if error in ("Could not read an offer from the USB host.",
-                                               "Could not read an offer from the Ethernet host.") else error
+                # A missing offer or an already-installed self-update is idle.
+                self.message = "" if error in NO_UPDATE_MESSAGES else error
             else:
                 self.message = answer.get("error", "USB operation failed.")
             if self.close_pending:

@@ -205,6 +205,37 @@ class Views(unittest.TestCase):
         self.page.draw(ui)
         self.assert_centered_status(ui, "refresh-cw", "Waiting for updates...")
 
+    def test_previous_install_and_same_version_offer_keep_both_splashes_clean(self):
+        page = self.page
+        page.view = "installer"
+        history = "Installed zervelop tools 0.8.12."
+        for wired in (False, True):
+            for prepared in (False, True):
+                with self.subTest(wired=wired, prepared=prepared):
+                    page.wired = wired
+                    state = {"mode": "host", "paired": True, "installer": prepared, "phase": "Connected"}
+                    page.link = {"install_result": history, **({"wired": state} if wired else state)}
+                    page.id, page.action = 42, "wired-preview" if wired else "preview"
+                    page.answer = {"ok": False, "error": "zervelop tools is already on this version or newer."}
+                    page.job(42, Mock(kind=app.g.JobEvent.DONE, code=1), Mock())
+                    ui = Mock()
+                    page.draw(ui)
+                    self.assert_centered_status(ui, *(
+                        ("refresh-cw", "Waiting for updates...") if prepared
+                        else ("settings", "Setting up...")
+                    ))
+
+    def test_real_offer_error_is_still_visible(self):
+        page = self.page
+        page.view = "installer"
+        page.link = {"installer": True, "phase": "Connected"}
+        page.id, page.action = 42, "preview"
+        page.answer = {"ok": False, "error": "Offer signature invalid."}
+        page.job(42, Mock(kind=app.g.JobEvent.DONE, code=1), Mock())
+        ui = Mock()
+        page.draw(ui)
+        ui.text.assert_called_once_with("Offer signature invalid.")
+
     def test_chimes_once_for_new_offers_only_when_presented(self):
         page = self.page
         page.view = "installer"
