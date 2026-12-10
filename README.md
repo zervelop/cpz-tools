@@ -6,7 +6,7 @@ remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
 ## USB Ethernet
 
-Install with `sudo apt install ./usbtools_0.4.1_arm64.deb`. It needs
+Install with `sudo apt install ./usbtools_0.4.2_arm64.deb`. It needs
 `dnsmasq-base` (not the system-wide dnsmasq service) and `openssl`.
 
 Eject any attached Cardputer USB storage, switch to **Slave**, and connect the
@@ -17,9 +17,10 @@ enable Ethernet in Host mode and then switch to Slave while running. As in
 the onboard hub only indicates Host when the USB device controller is
 unattached. Other USB gadgets must be off.
 
-- **DHCP server** is independent. Turn it on for an automatic host address of
-  `172.31.254.1/30`; otherwise set that address manually on the host USB
-  interface only. The Cardputer is always `172.31.254.2/30`.
+- **DHCP server** is in the **Ethernet** menu and defaults to On. It runs only
+  while Ethernet is enabled. Turn it off to set the host USB address manually
+  to `172.31.254.1/30` on that interface only. USB Tools remembers that choice.
+  The Cardputer is always `172.31.254.2/30`.
 - **Cable Installer** is independent of DHCP, and needs a trusted signing key.
 - Turning Ethernet off disables both tools. Nothing is enabled at boot.
   Closing the app leaves the chosen tools running until disabled or rebooted.

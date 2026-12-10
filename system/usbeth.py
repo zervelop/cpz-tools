@@ -27,6 +27,7 @@ UDCS = Path("/sys/class/udc")
 NET = Path("/sys/class/net")
 HUB = Path("/sys/bus/usb/devices/1-1")
 RUN = Path("/run/usbeth")
+STATE = Path("/var/lib/usbeth")
 IFACE = "usbeth0"
 PREFIX = "172.31.254.0/30"
 DEVICE_IP = "172.31.254.2/30"
@@ -262,6 +263,20 @@ def dhcp_toggle(on):
         raise
 
 
+def dhcp_wanted():
+    return read(STATE / "dhcp") != "off"
+
+
+def dhcp_preference(on):
+    # This is a local administrator preference, not a boot-time daemon switch.
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        pending = Path(tmp) / "dhcp"
+        put(pending, "on" if on else "off")
+        if read(GADGET / "UDC"):
+            dhcp_toggle(on)
+        pending.replace(STATE / "dhcp")
+
+
 def installer_toggle(on):
     require_link()
     marker = RUN / "installer"
@@ -434,6 +449,13 @@ def start():
             raise Problem("Link setup failed. The firewall was left on; reboot to clear it.") from None
         raise
 
+    if dhcp_wanted():
+        try:
+            dhcp_toggle(True)
+        except (OSError, Problem, subprocess.SubprocessError) as e:
+            # Keep the isolated Ethernet link available for static addressing.
+            print(f"USB DHCP could not start: {e}", file=sys.stderr)
+
 
 def peers(rows):
     out = []
@@ -468,7 +490,8 @@ def link_phase(state, carrier):
 def status():
     extras = {"install_result": ("Installing…" if (RUN / "install-ready").exists()
                                   else read(RUN / "install-result")),
-              "installer": (RUN / "installer").exists(), "trusted": KEY.is_file()}
+              "installer": (RUN / "installer").exists(), "trusted": KEY.is_file(),
+              "dhcp_wanted": dhcp_wanted()}
     udc = read(GADGET / "UDC")
     if not udc:
         hint = availability()
@@ -536,7 +559,7 @@ def request(conn, user):
     if action == "preview" and set(obj) == {"action"}:
         return {"preview": preview()}
     changes = {"enable": start, "disable": stop,
-               "dhcp-on": lambda: dhcp_toggle(True), "dhcp-off": lambda: dhcp_toggle(False),
+               "dhcp-on": lambda: dhcp_preference(True), "dhcp-off": lambda: dhcp_preference(False),
                "installer-on": lambda: installer_toggle(True), "installer-off": lambda: installer_toggle(False)}
     if isinstance(action, str) and action in changes and set(obj) == {"action", "password"}:
         authenticate(user, obj["password"])

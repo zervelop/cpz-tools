@@ -20,9 +20,19 @@ class Views(unittest.TestCase):
             self.page.link = status
             items = self.page.rows()
             self.assertEqual([row._label for row, _ in items],
-                             ["Ethernet", "DHCP server", "Install apps", "Connection"])
+                             ["Ethernet", "Install apps", "Connection"])
             self.assertEqual(items[0][0]._value, status.get("phase", "Checking…"))
-            self.assertEqual(bool(items[1][1]), bool(status))
+            self.assertTrue(items[0][1])
+
+    def test_ethernet_page_groups_switch_and_dhcp(self):
+        self.page.view = "ethernet"
+        self.page.link = {"enabled": False, "can_toggle": True}
+        rows = self.page.rows()
+        self.assertEqual([row._label for row, _ in rows], ["USB Ethernet", "DHCP server"])
+        self.assertEqual(rows[1][0]._value, "On")
+        self.assertTrue(rows[1][1])
+        self.page.link["dhcp_wanted"] = False
+        self.assertEqual(self.page.rows()[1][0]._value, "Off")
 
     def test_offer_action_only_available_on_a_connected_and_enabled_installer(self):
         self.page.view = "installer"

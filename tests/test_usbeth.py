@@ -59,7 +59,8 @@ class UsbEth(unittest.TestCase):
                   patch.object(u,"CONFIG",t/"config"),patch.object(u,"GADGET",t/"config"/"own"),
                   patch.object(u,"NET",t/"net"),patch.object(u,"RUN",t),
                   patch.object(u,"create_firewall") as fw,patch.object(u,"build") as build,
-                  patch.object(u,"run",return_value=SimpleNamespace(returncode=0)) as cmd):
+                  patch.object(u,"run",return_value=SimpleNamespace(returncode=0)) as cmd,
+                  patch.object(u,"STATE",t), patch.object(u,"dhcp_toggle") as dhcp):
                 foreign.write_text("fixture.usb\n")
                 with self.assertRaisesRegex(u.Problem,"Another"):
                     u.start()
@@ -78,11 +79,27 @@ class UsbEth(unittest.TestCase):
                     u.start()
                     fw.assert_called_once()
                     build.assert_called_once_with("fixture.usb")
-                    # Ethernet alone does not start any extra service.
+                    # No preference file yet: Ethernet enables DHCP by default.
+                    dhcp.assert_called_once_with(True)
                     cmd.assert_not_called()
                     u.stop()
                     self.assertEqual(cmd.call_args.args,
                                      (u.SYSTEMCTL, "--no-ask-password", "stop", u.DHCP))
+
+    def test_dhcp_preference_can_be_changed_with_ethernet_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            with (patch.object(u, "STATE", t), patch.object(u, "GADGET", t / "gadget"),
+                  patch.object(u, "dhcp_toggle") as toggle):
+                self.assertTrue(u.dhcp_wanted())
+                u.dhcp_preference(False)
+                self.assertFalse(u.dhcp_wanted())
+                toggle.assert_not_called()
+                (t / "gadget").mkdir()
+                (t / "gadget" / "UDC").write_text("fixture")
+                u.dhcp_preference(True)
+                self.assertTrue(u.dhcp_wanted())
+                toggle.assert_called_once_with(True)
 
     def test_dhcp_uses_its_own_toggle_and_rolls_back_failed_start(self):
         with (patch.object(u, "require_link"), patch.object(u, "dhcp_rule") as rules,

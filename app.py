@@ -28,7 +28,7 @@ class UsbEth(g.Page):
 
     def title(self):
         return {"status": "USB Tools", "installer": "Cable Installer",
-                "details": "Connection"}[self.view]
+                "ethernet": "Ethernet", "details": "Connection"}[self.view]
 
     def icon(self):
         return "network"
@@ -77,6 +77,7 @@ class UsbEth(g.Page):
         ready = s.get("can_toggle", False)
         installer = s.get("installer", False)
         dhcp = s.get("dhcp", False)
+        dhcp_wanted = s.get("dhcp_wanted", True)
         phase = s.get("phase", "Checking…")
         if self.view == "installer":
             blocked = ("Turn on Ethernet first" if not ethernet else
@@ -105,14 +106,23 @@ class UsbEth(g.Page):
                  None),
                 (g.Row.info("Firewall", "Active" if s.get("firewall") else "—"), None),
             ]
-        title = "Clear stalled link" if s.get("stale") else "Ethernet"
-        details = s.get("hint") or "Checking USB controller…"
+        if self.view == "ethernet":
+            title = "Clear stalled link" if s.get("stale") else "USB Ethernet"
+            details = s.get("hint") or "Checking USB controller…"
+            dhcp_note = ("Saved for when Ethernet is on" if not ethernet else
+                         "Could not start. Turn off and back on to retry."
+                         if dhcp_wanted and not dhcp else "")
+            return [
+                (g.Row.link(title, value=phase, icon="power", disabled="" if ready else details),
+                 self.toggle if ready else None),
+                (g.Row.link("DHCP server", value="On" if dhcp_wanted else "Off",
+                            icon="settings", note=dhcp_note,
+                            disabled="" if s else "Checking USB settings…"),
+                 (lambda cx: self.feature(cx, "dhcp", "DHCP server", dhcp_wanted)) if s else None),
+            ]
         return [
-            (g.Row.link(title, value=phase, icon="network", disabled="" if ready else details),
-             self.toggle if ready else None),
-            (g.Row.link("DHCP server", value="On" if dhcp else "Off", icon="settings",
-                        disabled="" if ethernet else "Turn on Ethernet first"),
-             (lambda cx: self.feature(cx, "dhcp", "DHCP server", dhcp)) if ethernet else None),
+            (g.Row.link("Ethernet", value=phase, icon="network"),
+             lambda cx: self.goto(cx, "ethernet")),
             (g.Row.link("Install apps", value="On" if installer else "Off", icon="download"),
              lambda cx: self.goto(cx, "installer")),
             (g.Row.link("Connection", icon="info"), lambda cx: self.goto(cx, "details")),
@@ -153,7 +163,7 @@ class UsbEth(g.Page):
         cx.ask(g.Dialog.confirm("USB Ethernet", phrase, yes="Continue"), agreed)
 
     def feature(self, cx, name, label, on):
-        if not self.link.get("enabled") or (name == "installer" and not self.link.get("trusted")):
+        if name == "installer" and (not self.link.get("enabled") or not self.link.get("trusted")):
             return
         action = name + ("-off" if on else "-on")
 
