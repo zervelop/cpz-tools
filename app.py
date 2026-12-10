@@ -278,7 +278,7 @@ class UsbEth(g.Page):
              lambda cx: self.open_installer(cx, wired=True)),
             (g.Row.link("USBEth", value=phase, icon="network"),
              lambda cx: self.goto(cx, "ethernet")),
-            (g.Row.link("Approved computers", icon="key"), self.show_keys),
+            (g.Row.link("Approved computers", icon="monitor"), self.show_keys),
         ]
 
     def draw(self, ui):

@@ -78,6 +78,7 @@ class Views(unittest.TestCase):
             self.assertEqual([row._label for row, _ in items],
                              ["USBEth install", "Ethernet install", "USBEth", "Approved computers"])
             self.assertEqual(items[2][0]._value, status.get("phase", "Checking…"))
+            self.assertEqual(items[3][0]._icon, "monitor")
             self.assertTrue(items[0][1])
 
     def test_ethernet_page_groups_switch_and_dhcp(self):
