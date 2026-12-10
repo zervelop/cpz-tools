@@ -11,6 +11,27 @@ import wired
 PAIR_SERVICE = "usbtools-wired-pair.service"
 PAIR_RUN = Path("/run/usbeth-wired-pair")
 RESULT = PAIR_RUN / "result.json"
+ERROR = Path("/run/usbeth/wired-error")
+MESSAGES = {
+    "hub": "Built-in USB hub not found. Check Host mode.",
+    "port": "Built-in Ethernet adapter not detected on hub port 1.",
+    "mac": "Built-in Ethernet adapter lacks a permanent MAC.",
+    "ambiguous": "More than one built-in Ethernet interface found.",
+    "busy": "Ethernet already has an address or route.",
+    "namespace": "Could not start isolated Ethernet.",
+    "moved": "Could not move the port into isolated Ethernet.",
+    "worker": "The isolated Ethernet helper did not start.",
+    "settings": "Could not configure the isolated Ethernet interface.",
+    "socket": "Could not listen for Ethernet pairing requests.",
+    "worker-ready": "The Ethernet helper started but did not become ready.",
+    "enrollment": "The saved Ethernet port identity could not be verified.",
+}
+
+
+class SetupError(ValueError):
+    def __init__(self, code):
+        super().__init__(MESSAGES[code])
+        self.code = code
 
 
 def config_for(state):
@@ -26,8 +47,12 @@ def candidate():
 
 def onboard(net, hub):
     """M5Stack routes RJ45 to internal hub port 1; ports 2–4 are external."""
-    hub = hub.resolve(strict=True)
+    try:
+        hub = hub.resolve(strict=True)
+    except FileNotFoundError:
+        raise SetupError("hub") from None
     matches = []
+    no_permanent = False
     for nic in net.iterdir():
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", nic.name):
             continue
@@ -35,16 +60,20 @@ def onboard(net, hub):
             dev = (nic / "device").resolve(strict=True)
             child = hub.name + ".1"
             if (dev.parent != hub / child or not dev.name.startswith(child + ":")
-                    or (nic / "type").read_text().strip() != "1"
-                    or (nic / "addr_assign_type").read_text().strip() != "0"):
+                    or (nic / "type").read_text().strip() != "1"):
+                continue
+            if (nic / "addr_assign_type").read_text().strip() != "0":
+                no_permanent = True
                 continue
             driver = (dev / "driver").resolve(strict=True).name
             mac = wired.mac_address((nic / "address").read_text().strip())
             matches.append((nic.name, {"usb_interface": dev.name, "driver": driver, "device_mac": mac}))
         except (OSError, ValueError):
             continue
-    if len(matches) != 1:
-        raise ValueError("Could not identify the built-in Ethernet port.")
+    if len(matches) > 1:
+        raise SetupError("ambiguous")
+    if not matches:
+        raise SetupError("mac" if no_permanent else "port")
     return matches[0]
 
 

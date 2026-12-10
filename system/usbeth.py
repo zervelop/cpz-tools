@@ -71,9 +71,9 @@ class Problem(RuntimeError):
     pass
 
 
-def run(*args, data=None, allow=False):
+def run(*args, data=None, allow=False, timeout=5):
     p = subprocess.run(args, input=data, stdin=None if data is not None else subprocess.DEVNULL,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, env=ENV)
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, env=ENV)
     if p.returncode and not allow:
         raise Problem("Could not configure the USB link.")
     return p
@@ -345,6 +345,15 @@ def require_installer():
         raise Problem("Connect the USB Ethernet cable first.")
 
 
+def start_wired_service(unit, default):
+    pairing.ERROR.unlink(missing_ok=True)
+    p = run(SYSTEMCTL, "--no-ask-password", "start", unit, timeout=10, allow=True)
+    if p.returncode:
+        if b"not found" in p.stderr.lower():
+            raise Problem("The Ethernet service is missing. Reinstall the update.")
+        raise Problem(pairing.MESSAGES.get(read(pairing.ERROR), default))
+
+
 def prepare_wired():
     keys.clear_once(RUN, True)
     if usb_role() != "host":
@@ -353,9 +362,7 @@ def prepare_wired():
         raise Problem("The Ethernet port and host must be paired first.")
     if read(GADGET / "UDC"):
         raise Problem("Turn off USB Ethernet and switch the Cardputer to Host mode.")
-    p = run(SYSTEMCTL, "--no-ask-password", "start", wired.SERVICE, allow=True)
-    if p.returncode:
-        raise Problem("Could not open the Ethernet port. Check Host mode and make sure the port is not in use.")
+    start_wired_service(wired.SERVICE, "Ethernet service did not start.")
 
 
 def prepare_pair():
@@ -363,9 +370,11 @@ def prepare_pair():
         raise Problem("Switch to Host mode and turn off USB Ethernet first.")
     if pairing.config_for(STATE).is_file() or wired.phase() != "Off":
         raise Problem("The Ethernet port is already paired or in use.")
-    p = run(SYSTEMCTL, "--no-ask-password", "start", pairing.PAIR_SERVICE, allow=True)
-    if p.returncode:
-        raise Problem("Could not open the built-in Ethernet port. Make sure it is not in use.")
+    try:
+        pairing.onboard(NET, HUB)
+    except pairing.SetupError as e:
+        raise Problem(str(e)) from None
+    start_wired_service(pairing.PAIR_SERVICE, "Pairing service did not start.")
 
 
 def finish_pair(ticket):

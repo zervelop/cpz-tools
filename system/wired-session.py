@@ -79,11 +79,11 @@ def assert_idle(iface):
     if row.get("master") or any(
             not ipaddress.ip_address(a["local"]).is_link_local
             for a in row.get("addr_info", [])):
-        raise ValueError("The Ethernet port is already in use.")
+        raise pairing.SetupError("busy")
     for family in ("-4", "-6"):
         rows = link(family, "route", "show", "table", "all", "dev", iface)
         if any(not r.get("dst", "").startswith(("fe80:", "ff00:")) for r in rows):
-            raise ValueError("The Ethernet port already has routes.")
+            raise pairing.SetupError("busy")
 
 
 def serve(client, iface, transport, dhcp):
@@ -168,10 +168,19 @@ def worker():
 
 def pair_worker():
     iface, identity = json.loads(sys.stdin.readline())
-    command("sysctl", "-qw", "net.ipv6.conf.all.disable_ipv6=1", "net.ipv4.ip_forward=0")
+    try:
+        command("sysctl", "-qw", "net.ipv6.conf.all.disable_ipv6=1", "net.ipv4.ip_forward=0")
+    except (OSError, subprocess.SubprocessError):
+        print("settings", flush=True)
+        raise
     nobody = pwd.getpwnam("nobody")
-    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800)) as sock:
+    try:
+        sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
         sock.bind((iface, 0x0800))
+    except OSError:
+        print("socket", flush=True)
+        raise
+    with sock:
         with (pairing.PAIR_RUN / "pending").open("w+") as report:
             command("ip", "link", "set", "dev", iface, "up")
             os.setgroups([])
@@ -198,16 +207,22 @@ def supervise(pair=False):
         net = os.readlink("/proc/self/ns/net")
         while os.readlink(f"/proc/{child.pid}/ns/net") == net:
             if time.monotonic() > deadline:
-                raise RuntimeError("Ethernet isolation did not start.")
+                raise pairing.SetupError("namespace")
             time.sleep(.02)
         if (pairing.onboard(NET, hub) != (iface, config) if pair else find_port(config) != iface):
             raise ValueError("The enrolled Ethernet port changed during setup.")
         assert_idle(iface)
-        command("ip", "link", "set", "dev", iface, "netns", str(child.pid))
+        try:
+            command("ip", "link", "set", "dev", iface, "netns", str(child.pid))
+        except (OSError, subprocess.SubprocessError):
+            raise pairing.SetupError("moved") from None
         child.stdin.write((json.dumps([iface, config]) if pair else iface + " " + config["peer_mac"]) + "\n")
         child.stdin.close()
-        if not select.select([child.stdout], [], [], 4)[0] or child.stdout.readline().strip() != "ready":
-            raise RuntimeError("Ethernet installer failed to start.")
+        if not select.select([child.stdout], [], [], 4)[0]:
+            raise pairing.SetupError("worker-ready")
+        ready = child.stdout.readline().strip()
+        if ready != "ready":
+            raise pairing.SetupError(ready if ready in {"settings", "socket"} else "worker")
         if pair:
             (pairing.PAIR_RUN / "active").touch()
         notify_socket = os.environ.get("NOTIFY_SOCKET")
@@ -227,6 +242,19 @@ def supervise(pair=False):
             child.wait(timeout=3)
 
 
+def drive_service(pair):
+    try:
+        return supervise(pair)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        code = error.code if isinstance(error, pairing.SetupError) else ("worker" if pair else "enrollment")
+        try:
+            (pairing.ERROR.parent / "wired-error.new").write_text(code)
+            (pairing.ERROR.parent / "wired-error.new").replace(pairing.ERROR)
+        except OSError:
+            pass
+        raise
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     def shutdown(*_):
@@ -237,8 +265,8 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--pair-worker"]:
         pair_worker()
     elif sys.argv[1:] == ["--pair"]:
-        raise SystemExit(supervise(pair=True))
+        raise SystemExit(drive_service(pair=True))
     elif not sys.argv[1:]:
-        raise SystemExit(supervise())
+        raise SystemExit(drive_service(pair=False))
     else:
         raise SystemExit(2)

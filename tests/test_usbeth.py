@@ -197,8 +197,19 @@ class UsbEth(unittest.TestCase):
             self.assertEqual(iface, "eth1")
             self.assertEqual(data["usb_interface"], "1-1.1:1.0")
             (net / "eth1" / "addr_assign_type").write_text("1")
-            with self.assertRaisesRegex(ValueError, "built-in"):
+            with self.assertRaisesRegex(ValueError, "permanent MAC"):
                 u.pairing.onboard(net, hub)
+
+    def test_failed_pairing_service_reports_an_actionable_error_without_journal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "wired-error"
+            def failed(*args, **kwargs):
+                marker.write_text("busy")
+                return SimpleNamespace(returncode=1, stderr=b"")
+            with (patch.object(u.pairing, "ERROR", marker),
+                  patch.object(u, "run", side_effect=failed)):
+                with self.assertRaisesRegex(u.Problem, "already has an address"):
+                    u.start_wired_service(u.pairing.PAIR_SERVICE, "generic")
 
     def test_detects_the_live_usb_role(self):
         with tempfile.TemporaryDirectory() as tmp:
