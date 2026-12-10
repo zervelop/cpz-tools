@@ -8,7 +8,8 @@ d=$(mktemp -d)
 unshare --net /bin/sleep 40 &
 peer=$!
 server=
-trap 'test -z "$server" || kill "$server" 2>/dev/null || :; kill "$peer" 2>/dev/null || :; rm -r -- "$d"' EXIT
+dhcp=
+trap 'test -z "$dhcp" || kill "$dhcp" 2>/dev/null || :; test -z "$server" || kill "$server" 2>/dev/null || :; kill "$peer" 2>/dev/null || :; rm -r -- "$d"' EXIT
 for i in {1..50}; do
     test "$(readlink /proc/"$peer"/ns/net)" != "$(readlink /proc/self/ns/net)" && break
     sleep .02
@@ -37,6 +38,28 @@ u.RUN=Path(sys.argv[1])
 u.create_firewall()
 assert u.firewall_present()
 PY
+# Drop the temporary static address before obtaining a real lease.
+nsenter --target "$peer" --net ip address del 172.31.254.1/30 dev fixturehost
+# The fixture uses UDP rather than raw packet sockets; give reverse-path checks a route.
+nsenter --target "$peer" --net ip route add 172.31.254.2/32 dev fixturehost
+sed -e "s/^group=nogroup$/group=$(id -gn nobody)/" \
+    -e "s|^pid-file=.*|pid-file=$d/dhcp.pid|" system/dhcp.conf >"$d/dhcp.conf"
+: >"$d/dhcp.log"
+dnsmasq --keep-in-foreground --conf-file="$d/dhcp.conf" >"$d/dhcp.log" 2>&1 &
+dhcp=$!
+for i in {1..50}; do
+    grep -q 'DHCP, IP range' "$d/dhcp.log" && break
+    kill -0 "$dhcp" 2>/dev/null || { cat "$d/dhcp.log"; exit 1; }
+    sleep .02
+done
+nsenter --target "$peer" --net python3 tests/dhcp_client.py fixturehost || { cat "$d/dhcp.log"; exit 1; }
+ip link add other0 type veth peer name otherhost
+ip link set otherhost netns "$peer"
+ip link set other0 up
+ip addr add 192.0.2.1/24 dev other0
+nsenter --target "$peer" --net ip link set otherhost up
+nsenter --target "$peer" --net python3 tests/dhcp_client.py otherhost expect-silence
+nsenter --target "$peer" --net ip address add 172.31.254.1/30 dev fixturehost
 nsenter --target "$peer" --net ping -c1 -W2 172.31.254.2
 if login 2>/dev/null; then echo "Unwanted TCP accepted"; exit 1; fi
 python3 - "$d" <<'PY'

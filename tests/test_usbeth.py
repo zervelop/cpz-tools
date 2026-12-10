@@ -58,7 +58,8 @@ class UsbEth(unittest.TestCase):
             with (patch.object(u,"HUB",t/"hub"),patch.object(u,"UDCS",t/"udc"),
                   patch.object(u,"CONFIG",t/"config"),patch.object(u,"GADGET",t/"config"/"own"),
                   patch.object(u,"NET",t/"net"),patch.object(u,"RUN",t),
-                  patch.object(u,"create_firewall") as fw,patch.object(u,"build") as build):
+                  patch.object(u,"create_firewall") as fw,patch.object(u,"build") as build,
+                  patch.object(u,"run",return_value=SimpleNamespace(returncode=0)) as cmd):
                 foreign.write_text("fixture.usb\n")
                 with self.assertRaisesRegex(u.Problem,"Another"):
                     u.start()
@@ -77,6 +78,19 @@ class UsbEth(unittest.TestCase):
                     u.start()
                     fw.assert_called_once()
                     build.assert_called_once_with("fixture.usb")
+                    self.assertEqual([c.args for c in cmd.call_args_list], [
+                        (u.SYSTEMCTL, "--no-ask-password", "start", u.DHCP),
+                        (u.SYSTEMCTL, "--quiet", "is-active", u.DHCP)])
+                    u.stop()
+                    self.assertEqual(cmd.call_args.args,
+                                     (u.SYSTEMCTL, "--no-ask-password", "stop", u.DHCP))
+
+                    cmd.side_effect = [SimpleNamespace(returncode=1), SimpleNamespace(returncode=0)]
+                    with self.assertRaisesRegex(u.Problem, "Could not start DHCP"):
+                        u.start()
+                    self.assertFalse((t / "gadget-owned").exists())
+                    self.assertEqual(cmd.call_args.args,
+                                     (u.SYSTEMCTL, "--no-ask-password", "stop", u.DHCP))
 
     def test_status_tracks_live_switch_without_rebinding(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -90,12 +104,14 @@ class UsbEth(unittest.TestCase):
                   patch.object(u, "CONFIG", config), patch.object(u, "GADGET", gadget),
                   patch.object(u, "NET", net), patch.object(u, "ask_ip", return_value=[]),
                   patch.object(u, "firewall_present", return_value=True),
+                  patch.object(u, "dhcp_active", return_value=True),
                   patch.object(u, "build") as build):
                 def get_phase(state, carrier):
                     (port / "state").write_text(state)
                     (nic / "carrier").write_text(carrier)
                     result = self.request({"action": "status"})
                     self.assertTrue(result["enabled"])
+                    self.assertTrue(result["dhcp"])
                     return result["phase"]
 
                 self.assertEqual(get_phase("not attached", "0"), "Switch is in Host")

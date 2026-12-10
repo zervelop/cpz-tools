@@ -34,7 +34,7 @@ class UsbEth(g.Page):
         return "network"
 
     def about(self):
-        return "Private USB-C cable link for one host. Use Slave mode. No SSH, sharing or forwarding is enabled."
+        return "Private USB-C cable link with automatic IPv4 for one host. Use Slave mode. No SSH, sharing or forwarding is enabled."
 
     def start(self, cx):
         self.refresh(cx)
@@ -83,7 +83,9 @@ class UsbEth(g.Page):
                     (g.Row.info("Device MAC", s.get("mac") or "—"), None),
                     (g.Row.info("RX", size(s.get("rx_bytes", 0))), None),
                     (g.Row.info("TX", size(s.get("tx_bytes", 0))), None),
-                    (g.Row.info("Firewall", "Active" if s.get("firewall") else "—"), None)]
+                    (g.Row.info("Firewall", "Active" if s.get("firewall") else "—"), None),
+                    (g.Row.info("DHCP", "Active" if s.get("dhcp") else
+                                "Unavailable" if s.get("enabled") else "Off"), None)]
         can = s.get("can_toggle", False)
         toggled = s.get("enabled", False)
         cleanup = s.get("stale", False)
@@ -102,7 +104,8 @@ class UsbEth(g.Page):
         if self.view == "guide":
             ui.text("Eject any USB drive first.")
             ui.text("Set Slave; use right USB-C.")
-            ui.text("Host IP: 172.31.254.1/30")
+            ui.text("Host IPv4: Automatic (DHCP).")
+            ui.text("Cardputer: 172.31.254.2")
             ui.text("No gateway or DNS.")
             return
         if self.message:

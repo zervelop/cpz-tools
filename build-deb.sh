@@ -16,7 +16,7 @@ doc="$r/usr/share/doc/$pkg"
 install -d "$root/control" "$launch/applications" "$launch/bin" "$launch/share/images" "$app/vendor/gh0st_app" "$doc" dist
 install -m0644 app.py client.py "$app/"
 install -d "$r/usr/lib/$pkg" "$r/usr/lib/systemd/system" "$r/etc/pam.d" "$r/usr/lib/NetworkManager/conf.d"
-install -m0644 system/usbeth.py "$r/usr/lib/$pkg/"
+install -m0644 system/usbeth.py system/dhcp.conf "$r/usr/lib/$pkg/"
 install -m0644 system/*.socket system/*.service "$r/usr/lib/systemd/system/"
 install -m0644 system/90-usbeth-unmanaged.conf "$r/usr/lib/NetworkManager/conf.d/"
 install -m0644 system/pam "$r/etc/pam.d/$pkg"

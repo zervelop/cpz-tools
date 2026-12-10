@@ -25,6 +25,8 @@ PREFIX = "172.31.254.0/30"
 DEVICE_IP = "172.31.254.2/30"
 HOST_IP = "172.31.254.1/30"
 IP = "/usr/sbin/ip"
+SYSTEMCTL = "/usr/bin/systemctl"
+DHCP = "usbeth-dhcp.service"
 TABLE = "zervelop_usbeth"
 CONFIG_NAME = "c.1"
 FUNC = "ecm.usbeth"
@@ -35,6 +37,7 @@ table inet {TABLE} {{
     chain ingress {{
         type filter hook input priority -15; policy accept;
         iifname "{IFACE}" ip saddr 172.31.254.1 ip daddr 172.31.254.2 icmp type {{ echo-request, echo-reply }} accept
+        iifname "{IFACE}" ip saddr {{ 0.0.0.0, 172.31.254.1 }} ip daddr {{ 255.255.255.255, 172.31.254.3, 172.31.254.2 }} udp sport 68 udp dport 67 accept
         iifname "{IFACE}" drop
     }}
     chain routes {{
@@ -211,7 +214,13 @@ def build(udc):
     run(IP, "link", "set", "dev", IFACE, "up")
 
 
+def dhcp_active():
+    return run(SYSTEMCTL, "--quiet", "is-active", DHCP, allow=True).returncode == 0
+
+
 def stop():
+    if (RUN / "gadget-owned").exists():
+        run(SYSTEMCTL, "--no-ask-password", "stop", DHCP)
     if GADGET.exists():
         if GADGET.is_symlink() or not (RUN / "gadget-owned").exists():
             raise Problem("An unknown gadget is using the usbeth name.")
@@ -248,6 +257,9 @@ def start():
     try:
         put(RUN / "gadget-owned", "1")
         build(controller()[0])
+        if (run(SYSTEMCTL, "--no-ask-password", "start", DHCP, allow=True).returncode
+                or not dhcp_active()):
+            raise Problem("Could not start DHCP for the USB cable.")
     except (OSError, Problem, IndexError, subprocess.SubprocessError):
         try:
             stop()
@@ -309,7 +321,7 @@ def status():
     return {"enabled": True, "can_toggle": True, "phase": phase, "hint": "",
             "addresses": addresses, "speed": read(u / "current_speed"), "mac": read(dev/"address"),
             "host_ip": HOST_IP, "peers": peers(ask_ip("-4", "neigh", "show", "dev", IFACE)) if phase == "Connected" else [],
-            "firewall": firewall_present(), **count}
+            "firewall": firewall_present(), "dhcp": dhcp_active(), **count}
 
 
 def verified_user(conn):
