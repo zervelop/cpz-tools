@@ -71,8 +71,8 @@ class UsbEth(g.Page):
         self.dialog_open = False
         self.seen_offers = set()
         self.chimed_offers = deque(maxlen=64)
-        self.denied_keys = set()
         self.trust_offer = None
+        self.remember_signer = False
         self.computers = []
         self.focus_key = None
         self.close_pending = ""
@@ -80,7 +80,7 @@ class UsbEth(g.Page):
     def title(self):
         return {"status": "zervelop tools", "installer": self.install_title(),
                 "ethernet": "USBEth", "details": "Connection details",
-                "trust": "Install from new key?", "trust-key": "Key fingerprint",
+                "trust": self.install_title(), "trust-key": "Key fingerprint",
                 "pair-review": "Pair computer?", "keys": "Approved computers", "key": "Signing key",
                 "paired-ethernet": "Paired Ethernet computer"}[self.view]
 
@@ -206,26 +206,33 @@ class UsbEth(g.Page):
         self.focus_key = entry
         self.goto(cx, "key")
 
-    def decide_trust(self, cx, choice):
+    def toggle_remember_signer(self, cx):
+        self.remember_signer = not self.remember_signer
+        cx.redraw()
+
+    def decide_trust(self, cx, approve):
         offer = self.trust_offer
+        remember = self.remember_signer
         self.trust_offer = None
+        self.remember_signer = False
         if not offer:
             return
         self.goto(cx, "installer")
-        if choice == "deny":
-            self.denied_keys.add(offer["key"])
-            self.message = "Computer denied. No app installed."
+        if not approve:
+            self.seen_offers.add(offer["offer"])
+            cx.toast("Offer rejected.")
             return
+        self.request_install_password(cx, offer, trust="always" if remember else "once")
+
+    def request_install_password(self, cx, offer, **fields):
+        self.seen_offers.add(offer["offer"])
         self.dialog_open = True
+        action = self.install_action("install", "wired-install")
 
         def authorised(cx, answer):
             self.dialog_open = False
             if answer.yes and self.view == "installer":
-                self.seen_offers.add(offer["offer"])
-                self.issue(cx, self.install_action("install", "wired-install"),
-                           offer=offer["offer"], password=answer.text, trust=choice)
-            else:
-                self.denied_keys.add(offer["key"])
+                self.issue(cx, action, offer=offer["offer"], password=answer.text, **fields)
 
         cx.ask(g.Dialog.device_password(), authorised)
 
@@ -257,9 +264,10 @@ class UsbEth(g.Page):
                     if self.show_close_app() else [])
         if self.view == "trust":
             return [
-                (g.Row.link("Deny", icon="x", danger=True), lambda cx: self.decide_trust(cx, "deny")),
-                (g.Row.link("Install once", icon="check"), lambda cx: self.decide_trust(cx, "once")),
-                (g.Row.link("Trust key & install", icon="shield"), lambda cx: self.decide_trust(cx, "always")),
+                (g.Row.link("Approve", icon="check"), lambda cx: self.decide_trust(cx, True)),
+                (g.Row.link("Reject", icon="x", danger=True), lambda cx: self.decide_trust(cx, False)),
+                (g.Row.text("Always approve from this device", icon="check" if self.remember_signer else "square"),
+                 self.toggle_remember_signer),
                 (g.Row.link("View fingerprint", icon="info"), lambda cx: self.goto(cx, "trust-key")),
             ]
         if self.view == "pair-review":
@@ -336,7 +344,7 @@ class UsbEth(g.Page):
         if self.view == "trust" and self.trust_offer:
             offer = self.trust_offer
             name = "zervelop tools" if offer.get("self_update") else offer["package"]
-            ui.text(f"{name} {offer['version']}")
+            ui.text(f"Install {name} v{offer['version']}?")
         if self.view == "trust-key" and self.trust_offer:
             offer = self.trust_offer
             ui.heading(offer["computer"])
@@ -415,7 +423,7 @@ class UsbEth(g.Page):
         elif status.get("phase") != "Connected":
             label = "Connect Ethernet cable" if self.wired else "Connect USB-C (right)"
         else:
-            icon, label = "refresh-cw", "Waiting for updates..."
+            icon, label = "refresh-cw", "Waiting..."
         # The helper keeps a historical install result after reopening the
         # app. Only the current attempt may show completion information.
         detail = detail or self.message
@@ -443,7 +451,6 @@ class UsbEth(g.Page):
         self.install_state = {}
         self.pair_ticket = None
         self.seen_offers.clear()
-        self.denied_keys.clear()
         self.message = ""
         self.goto(cx, "installer")
         self.refresh(cx)
@@ -556,7 +563,7 @@ class UsbEth(g.Page):
             self.cancel_pairing(cx)
             return False
         if self.view == "trust":
-            self.decide_trust(cx, "deny")
+            self.decide_trust(cx, False)
             return False
         if self.view in ("key", "paired-ethernet"):
             self.message = ""
@@ -620,38 +627,16 @@ class UsbEth(g.Page):
         if (self.view != "installer" or not cx.in_front or self.dialog_open
                 or offer["offer"] in self.seen_offers):
             return
-        unapproved = offer.get("approved") is False
-        if unapproved and offer["key"] in self.denied_keys:
-            return
         if offer["offer"] not in self.chimed_offers:
             self.chimed_offers.append(offer["offer"])
             cx.sound(g.Sound.NOTICE)
-        if unapproved:
+        if offer.get("saved_key") is True:
+            self.request_install_password(cx, offer)
+        else:
             self.trust_offer = offer
+            self.remember_signer = False
             self.message = ""
             self.goto(cx, "trust")
-            return
-        self.seen_offers.add(offer["offer"])
-        self.dialog_open = True
-
-        def authorised(cx, answer):
-            self.dialog_open = False
-            if answer.yes and self.view == "installer":
-                self.issue(cx, self.install_action("install", "wired-install"),
-                           offer=offer["offer"], password=answer.text)
-
-        def agreed(cx, answer):
-            if answer.yes:
-                cx.ask(g.Dialog.device_password(), authorised)
-            else:
-                self.dialog_open = False
-
-        if offer.get("self_update"):
-            caption = f"Version {offer['version']}. The cable link will disconnect after download."
-            cx.ask(g.Dialog.confirm("Update zervelop tools?", caption, yes="Update"), agreed)
-        else:
-            caption = f"{offer['package']} {offer['version']}"
-            cx.ask(g.Dialog.confirm("Install signed app?", caption, yes="Install"), agreed)
 
     def issue(self, cx, op, **fields):
         if self.id:

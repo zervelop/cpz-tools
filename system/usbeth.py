@@ -454,7 +454,7 @@ def preview(use_wired=False):
         return {"package": m["package"], "version": m["version"],
                 "self_update": cable.is_self_update(m), "offer": token,
                 "key": fingerprint, "computer": known.get(fingerprint, label),
-                "approved": allowed}
+                "approved": allowed, "saved_key": fingerprint in known}
 
 
 def approve_signer(offer, use_wired, remember):

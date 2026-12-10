@@ -212,14 +212,14 @@ class Views(unittest.TestCase):
             self.page.advance_installer(cx)
             issue.assert_called_once_with(cx, "preview")
         self.page.draw(ui)
-        self.assert_centered_status(ui, "refresh-cw", "Waiting for updates...")
+        self.assert_centered_status(ui, "refresh-cw", "Waiting...")
 
     def test_wired_waiting_splash_uses_only_one_status_line(self):
         self.page.view, self.page.wired = "installer", True
         self.page.link = {"wired": {"paired": True, "mode": "host", "installer": True, "phase": "Connected"}}
         ui = self.splash_ui()
         self.page.draw(ui)
-        self.assert_centered_status(ui, "refresh-cw", "Waiting for updates...")
+        self.assert_centered_status(ui, "refresh-cw", "Waiting...")
 
     def test_previous_install_and_same_version_offer_keep_both_splashes_clean(self):
         page = self.page
@@ -237,7 +237,7 @@ class Views(unittest.TestCase):
                     ui = self.splash_ui()
                     page.draw(ui)
                     self.assert_centered_status(ui, *(
-                        ("refresh-cw", "Waiting for updates...") if prepared
+                        ("refresh-cw", "Waiting...") if prepared
                         else ("settings", "Setting up...")
                     ))
 
@@ -256,8 +256,8 @@ class Views(unittest.TestCase):
         page = self.page
         page.view = "installer"
         cx = Mock(in_front=False)
-        known = {"offer": "one", "package": "fixture", "version": "1", "approved": True}
-        unknown = dict(known, offer="two", key="key", approved=False)
+        known = {"offer": "one", "package": "fixture", "version": "1", "approved": True, "saved_key": True}
+        unknown = dict(known, offer="two", key="key", approved=False, saved_key=False)
         page.approve_offer(cx, known)
         cx.sound.assert_not_called()
         cx.in_front = True
@@ -266,10 +266,6 @@ class Views(unittest.TestCase):
         page.dialog_open = False
         page.approve_offer(cx, known)
         cx.sound.assert_called_once()
-        page.denied_keys.add("key")
-        page.approve_offer(cx, unknown)
-        cx.sound.assert_called_once()
-        page.denied_keys.clear()
         with patch.object(page, "goto"):
             page.approve_offer(cx, unknown)
             page.approve_offer(cx, unknown)
@@ -295,9 +291,10 @@ class Views(unittest.TestCase):
         offer = {"package": "fixture", "version": "1.0", "offer": "f" * 64}
         with patch.object(self.page, "issue") as issue:
             self.page.approve_offer(cx, offer)
-            cx.ask.call_args.args[1](cx, Mock(yes=False))
+            self.page.rows()[1][1](cx)
             self.page.approve_offer(cx, offer)
-            cx.ask.assert_called_once()
+            self.assertEqual(self.page.view, "installer")
+            cx.ask.assert_not_called()
             issue.assert_not_called()
 
     def test_back_stops_listening_without_stopping_ethernet(self):
@@ -390,50 +387,64 @@ class Views(unittest.TestCase):
             cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
             issue.assert_called_once_with(cx, "wired-pair-confirm", password="fixture", ticket="abc")
 
-    def test_unknown_signer_combines_trust_and_install_after_password(self):
-        self.page.view, self.page.wired = "installer", True
+    def test_unknown_signer_checkbox_only_saves_after_approval_and_password(self):
         offer = {"package": "fixture", "version": "1", "offer": "a" * 64, "key": "b" * 64,
-                 "computer": "Pi4", "approved": False}
-        cx = Mock(in_front=True)
-        with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
-            self.page.approve_offer(cx, offer)
-            self.assertEqual(self.page.view, "trust")
-            self.assertEqual([row._label for row, _ in self.page.rows()], ["Deny", "Install once", "Trust key & install", "View fingerprint"])
-            deny = self.page.rows()[0][0]
-            self.assertEqual(deny._icon, "x")
-            self.assertTrue(deny._flags & app.g._ROW_DANGER)
-            ui = Mock()
-            self.page.draw(ui)
-            ui.heading.assert_not_called()
-            ui.text.assert_called_once_with("fixture 1")
-            ui.list.assert_called_once()
-            self.page.rows()[3][1](cx)
-            self.assertEqual(self.page.view, "trust-key")
-            self.page.back(cx)
-            self.page.rows()[0][1](cx)
-            self.page.approve_offer(cx, offer)
-            self.assertEqual(self.page.view, "installer")
-            issue.assert_not_called()
-            cx.ask.assert_not_called()
-            self.page.denied_keys.clear()
-            self.page.approve_offer(cx, offer)
-            self.page.rows()[1][1](cx)
-            issue.assert_not_called()
-            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
-            issue.assert_called_once_with(cx, "wired-install", offer="a" * 64, password="fixture", trust="once")
+                 "computer": "Pi4", "approved": True, "saved_key": False}
+        for remember in (False, True):
+            with self.subTest(remember=remember), patch.object(self.page, "issue") as issue:
+                page = self.page
+                page.view, page.wired = "installer", True
+                page.seen_offers.clear()
+                cx = Mock(in_front=True)
+                page.approve_offer(cx, offer)
+                self.assertEqual(page.view, "trust")
+                rows = page.rows()
+                self.assertEqual([row._label for row, _ in rows], [
+                    "Approve", "Reject", "Always approve from this device", "View fingerprint"])
+                reject = rows[1][0]
+                self.assertEqual(reject._icon, "x")
+                self.assertTrue(reject._flags & app.g._ROW_DANGER)
+                self.assertEqual(rows[2][0]._icon, "square")
+                ui = Mock()
+                page.draw(ui)
+                ui.text.assert_called_once_with("Install fixture v1?")
+                if remember:
+                    rows[2][1](cx)
+                    self.assertEqual(page.rows()[2][0]._icon, "check")
+                cx.ask.assert_not_called()
+                issue.assert_not_called()
+                rows[3][1](cx)
+                self.assertEqual(page.view, "trust-key")
+                page.back(cx)
+                self.assertEqual(page.remember_signer, remember)
+                page.rows()[0][1](cx)
+                issue.assert_not_called()
+                cx.ask.assert_called_once()
+                cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
+                issue.assert_called_once_with(cx, "wired-install", offer="a" * 64,
+                                              password="fixture", trust="always" if remember else "once")
 
-    def test_trusted_key_still_prompts_for_install_only(self):
-        self.page.view = "installer"
-        offer = {"package": "fixture", "version": "1", "offer": "a" * 64,
-                 "key": "b" * 64, "computer": "Pi4", "approved": True}
-        cx = Mock(in_front=True)
-        with patch.object(self.page, "issue") as issue:
-            self.page.approve_offer(cx, offer)
-            self.assertEqual(self.page.view, "installer")
-            issue.assert_not_called()
-            cx.ask.call_args.args[1](cx, Mock(yes=True))
-            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
-            issue.assert_called_once_with(cx, "install", offer="a" * 64, password="fixture")
+    def test_saved_key_chimes_then_opens_password_without_confirmation(self):
+        for accept in (False, True):
+            with self.subTest(accept=accept), patch.object(self.page, "issue") as issue:
+                self.page.view = "installer"
+                self.page.seen_offers.clear()
+                self.page.chimed_offers.clear()
+                offer = {"package": "fixture", "version": "1", "offer": "a" * 64,
+                         "key": "b" * 64, "computer": "Pi4", "approved": True, "saved_key": True}
+                cx = Mock(in_front=True)
+                self.page.approve_offer(cx, offer)
+                self.assertEqual(self.page.view, "installer")
+                self.assertEqual([call[0] for call in cx.mock_calls], ["sound", "ask"])
+                self.assertEqual(cx.ask.call_args.args[0].kind, app.g.Dialog.device_password().kind)
+                issue.assert_not_called()
+                cx.ask.call_args.args[1](cx, Mock(yes=accept, text="fixture"))
+                if accept:
+                    issue.assert_called_once_with(cx, "install", offer="a" * 64, password="fixture")
+                else:
+                    issue.assert_not_called()
+                self.page.approve_offer(cx, offer)
+                cx.ask.assert_called_once()
 
     def test_approved_key_management_shows_fingerprint_and_forget(self):
         entry = {"name": "Pi4", "key": "a" * 64}
