@@ -1,12 +1,15 @@
 """Gh0st OS USB Ethernet controls and monitor."""
 import json
+import secrets
 from pathlib import Path
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "vendor"))
 import gh0st_app as g
 
+INSTALL_PROGRESS = Path("/run/usbtools-progress/install.json")
 INSTALL_ACTIONS = ("install", "wired-install")
 INSTALL_STEPS = {
     "queued": (0, "Preparing…"),
@@ -48,6 +51,9 @@ class UsbEth(g.Page):
         self.clock = 0
         self.poll_ms = 0
         self.download = 0
+        self.install_attempt = None
+        self.install_deadline = 0
+        self.install_state = {}
         self.answer = None
         self.action = ""
         self.message = ""
@@ -91,7 +97,7 @@ class UsbEth(g.Page):
         self.poll(cx)
 
     def poll(self, cx):
-        interval = 650 if self.link.get("install_result") == "Installing…" else 4000
+        interval = 350 if self.install_deadline or self.link.get("install_result") == "Installing…" else 4000
         if self.clock and self.poll_ms != interval:
             cx.cancel(self.clock)
             self.clock = 0
@@ -119,8 +125,44 @@ class UsbEth(g.Page):
         self.goto(cx, "details")
 
     def refresh(self, cx):
+        if self.install_deadline:
+            self.refresh_install(cx)
+            return
+        if self.view == "installer" and self.install_state.get("phase") in ("done", "failed"):
+            return
         if not self.dialog_open and self.view in ("status", "details", "ethernet", "installer", "paired-ethernet"):
             self.issue(cx, "status")
+
+    def refresh_install(self, cx):
+        try:
+            with INSTALL_PROGRESS.open("rb") as file:
+                update = json.loads(file.read(1025))
+        except (OSError, ValueError):
+            update = None
+        if (isinstance(update, dict) and update.get("attempt") == self.install_attempt
+                and update.get("phase") in (*INSTALL_STEPS, "done", "failed")):
+            if update != self.install_state:
+                self.install_state = update
+                cx.redraw()
+            if update["phase"] in ("done", "failed"):
+                self.install_deadline = 0
+                self.link = {}
+                self.poll(cx)
+                if update["phase"] == "done" and update.get("restart") is True:
+                    self.dialog_open = True
+                    def finish(cx, answer):
+                        self.dialog_open = False
+                        if answer.yes:
+                            cx.quit()
+                    cx.ask(g.Dialog.confirm("Update installed", "Close and reopen zervelop tools to use the new version.",
+                                            yes="Close app", no="Later"), finish)
+                return
+        if time.monotonic() >= self.install_deadline:
+            self.install_deadline = 0
+            self.link = {}
+            self.install_state = {"phase": "failed", "result": "Could not confirm the install. Reopen the app to check its version."}
+            self.poll(cx)
+            cx.redraw()
 
     def goto(self, cx, view):
         self.view = view
@@ -209,20 +251,20 @@ class UsbEth(g.Page):
     def rows(self):
         if self.view == "trust":
             return [
-                (g.Row.link("Deny", icon="close"), lambda cx: self.decide_trust(cx, "deny")),
+                (g.Row.link("Deny", icon="minus"), lambda cx: self.decide_trust(cx, "deny")),
                 (g.Row.link("Install once", icon="check"), lambda cx: self.decide_trust(cx, "once")),
-                (g.Row.link("Trust key & install", icon="key"), lambda cx: self.decide_trust(cx, "always")),
-                (g.Row.link("View fingerprint"), lambda cx: self.goto(cx, "trust-key")),
+                (g.Row.link("Trust key & install", icon="shield"), lambda cx: self.decide_trust(cx, "always")),
+                (g.Row.link("View fingerprint", icon="info"), lambda cx: self.goto(cx, "trust-key")),
             ]
         if self.view == "pair-review":
             return [
                 (g.Row.link("Pair computer", icon="check"), self.confirm_pairing),
-                (g.Row.link("Cancel", icon="close"), self.cancel_pairing),
+                (g.Row.link("Cancel", icon="minus"), self.cancel_pairing),
                 (g.Row.info("Wired MAC", self.pair_peer or "—"), None),
             ]
         if self.view == "keys":
             return [(g.Row.link("Paired Ethernet computer", icon="network"), self.show_paired_ethernet)] + [
-                (g.Row.link(e["name"], value=e["key"][:8]),
+                (g.Row.link(e["name"], value=e["key"][:8], icon="lock"),
                  lambda cx, entry=e: self.show_key(cx, entry)) for e in self.computers]
         if self.view == "paired-ethernet":
             state = self.link.get("wired")
@@ -237,10 +279,10 @@ class UsbEth(g.Page):
                 (g.Row.info("Installer", state.get("phase", "Off")), None),
             ]
             if mac and not state.get("pairing_managed"):
-                rows.append((g.Row.link("Forget pairing", icon="close"), self.forget_paired_ethernet))
+                rows.append((g.Row.link("Forget pairing", icon="minus"), self.forget_paired_ethernet))
             return rows
         if self.view == "key":
-            return [(g.Row.link("Forget key", icon="close"), self.forget_key)]
+            return [(g.Row.link("Forget key", icon="minus"), self.forget_key)]
         s = self.link
         ethernet = s.get("enabled", False)
         ready = s.get("can_toggle", False)
@@ -265,10 +307,10 @@ class UsbEth(g.Page):
             details = s.get("hint") or "Checking USB controller…"
             dhcp_on = bool(ethernet and dhcp)
             return [
-                (g.Row.link(title, value=phase, icon="power", disabled="" if ready else details),
+                (g.Row.link(title, value=phase, icon="power" if ready else "", disabled="" if ready else details),
                  self.toggle if ready else None),
                 (g.Row.link("DHCP server", value="On" if dhcp_on else "Off",
-                            icon="settings",
+                            icon="settings" if s else "",
                             disabled="" if s else "Checking USB settings…"),
                  (lambda cx: self.feature(cx, "dhcp", "DHCP server", dhcp_wanted)) if s else None),
             ]
@@ -327,8 +369,18 @@ class UsbEth(g.Page):
             ui.progress(f"{self.download}% downloaded", self.download)
             ui.text("Keep the cable connected.")
             return
-        elif result == "Installing…":
-            step, label = INSTALL_STEPS.get(self.link.get("install_phase"), INSTALL_STEPS["queued"])
+        elif self.install_state.get("phase") in ("done", "failed"):
+            complete = self.install_state["phase"] == "done"
+            ui.heading("Installation complete" if complete else "Installation not confirmed")
+            if complete:
+                ui.progress("Installed", 100)
+            ui.text(self.install_state.get("result", ""))
+            if self.install_state.get("restart"):
+                ui.text("Close and reopen zervelop tools to finish.")
+            return
+        elif self.install_deadline or result == "Installing…":
+            phase = self.install_state.get("phase") or self.link.get("install_phase")
+            step, label = INSTALL_STEPS.get(phase, INSTALL_STEPS["queued"])
             ui.heading("Installing")
             ui.progress(label, step * 20)
             ui.text("The cable may disconnect during the update.")
@@ -374,6 +426,7 @@ class UsbEth(g.Page):
     def open_installer(self, cx, wired=False):
         self.wired = wired
         self.setup_asked = self.pair_asked = self.pair_started = False
+        self.install_state = {}
         self.pair_ticket = None
         self.seen_offers.clear()
         self.denied_keys.clear()
@@ -496,6 +549,16 @@ class UsbEth(g.Page):
             self.goto(cx, "keys")
             return False
         if self.view == "installer":
+            if self.install_deadline or (self.id and self.action in INSTALL_ACTIONS):
+                cx.toast("Installation is in progress.")
+                return False
+            if self.install_state.get("phase") in ("done", "failed"):
+                # Old transport state may describe the cable before the helper restarted.
+                self.link = {}
+                self.install_state = {}
+                self.goto(cx, "status")
+                self.refresh(cx)
+                return False
             if (self.install_status().get("installer") or self.install_status().get("pairing") or self.pair_started or
                     (self.id and self.action in ("installer-prepare", "wired-prepare", "wired-pair-start", "wired-pair-confirm"))):
                 self.close_pending = self.install_action("installer-cancel", "wired-cancel")
@@ -578,6 +641,9 @@ class UsbEth(g.Page):
         self.answer = None
         if op in INSTALL_ACTIONS:
             self.download = 0
+            self.install_attempt = secrets.token_hex(16)
+            fields["attempt"] = self.install_attempt
+            self.install_state = {}
         self.id = cx.spawn_with_input(["/usr/bin/python3", str(HERE / "client.py")],
                                       json.dumps(dict(action=op, **fields)).encode())
         if not self.id:
@@ -620,10 +686,12 @@ class UsbEth(g.Page):
                         self.pair_started = True
                     if action != "status":
                         self.message = ""
+                    if action in INSTALL_ACTIONS and self.install_attempt:
+                        self.install_deadline = time.monotonic() + 160
+                        if cx.in_front:
+                            self.refresh_install(cx)
                     if cx.in_front:
                         self.poll(cx)
-                    if action in INSTALL_ACTIONS and self.link.get("install_result") != "Installing…":
-                        cx.toast(self.link.get("install_result") or "Install queued.")
                     if action == "wired-forget":
                         cx.toast("Ethernet pairing forgotten.")
                     if action == "status" and self.view not in ("installer", "paired-ethernet"):

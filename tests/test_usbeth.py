@@ -172,6 +172,41 @@ class UsbEth(unittest.TestCase):
                 self.assertEqual(u.read(stage / "progress"), phase)
                 self.assertFalse((stage / "progress.new").exists())
 
+    def test_install_reports_apply_before_socket_shutdown_and_only_completes_after_version_check(self):
+        for result_version, expected_rc in (("1.2.3", 0), ("1.2.2", 1)):
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                stage = root / "install-ready"
+                stage.mkdir(mode=0o700)
+                (stage / "approved-offer").write_text("a" * 64)
+                (stage / "progress-id").write_text("b" * 32)
+                public = root / "install.json"
+                manifest = {"package": "usbeth", "version": "1.2.3", "purpose": "usbtools-update"}
+
+                def command(args, **opts):
+                    phase = json.loads(public.read_text())["phase"]
+                    if args[0].endswith("/apt-get"):
+                        self.assertEqual(phase, "dependencies")
+                        return SimpleNamespace(returncode=0, stdout="")
+                    if args[0].endswith("/dpkg"):
+                        self.assertEqual(phase, "apply")
+                        return SimpleNamespace(returncode=0)
+                    self.assertEqual(phase, "confirm")
+                    return SimpleNamespace(stdout=f"installed|{result_version}")
+
+                with (patch.object(u, "RUN", root), patch.object(u, "PUBLIC_PROGRESS", public),
+                      patch.object(u.cable, "verify", return_value=manifest),
+                      patch.object(u.keys, "token_for", return_value="a" * 64),
+                      patch.object(u.cable, "inspect_deb", return_value=stage / "app.deb"),
+                      patch.object(u, "check_installed_version"), patch.object(u.subprocess, "run", side_effect=command)):
+                    self.assertEqual(u.install_staged(), expected_rc)
+                status = json.loads(public.read_text())
+                self.assertEqual(status["attempt"], "b" * 32)
+                self.assertEqual(status["phase"], "failed" if expected_rc else "done")
+                self.assertEqual(status["restart"], not expected_rc)
+                self.assertEqual(public.stat().st_mode & 0o777, 0o644)
+                self.assertFalse(stage.exists())
+
     def test_approval_is_required_for_cable_install(self):
         with (patch.object(u, "authenticate") as auth, patch.object(u, "queue_install") as queue,
               patch.object(u, "status", return_value={})):

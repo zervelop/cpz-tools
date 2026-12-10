@@ -30,6 +30,7 @@ UDCS = Path("/sys/class/udc")
 NET = Path("/sys/class/net")
 HUB = Path("/sys/bus/usb/devices/1-1")
 RUN = Path("/run/usbeth")
+PUBLIC_PROGRESS = Path("/run/usbtools-progress/install.json")
 STATE = Path("/var/lib/usbeth")
 IFACE = "usbeth0"
 PREFIX = "172.31.254.0/30"
@@ -470,7 +471,7 @@ def approve_signer(offer, use_wired, remember):
             book.grant_once(token, use_wired, m["expires"])
 
 
-def queue_install(offer, use_wired=False, progress=None, trust=None):
+def queue_install(offer, use_wired=False, progress=None, trust=None, attempt=None):
     retrieve = transport_for(use_wired)
     if not isinstance(offer, str) or not keys.KEY_ID.fullmatch(offer):
         raise Problem("Invalid offer. Preview the package again.")
@@ -501,6 +502,8 @@ def queue_install(offer, use_wired=False, progress=None, trust=None):
         if once:
             book.clear(use_wired)
         put(folder / "approved-offer", token)
+        if attempt:
+            put(folder / "progress-id", attempt)
         put(folder / "progress", "queued")
         (RUN / "install-result").unlink(missing_ok=True)
         folder.rename(stage)
@@ -525,10 +528,27 @@ def download_reporter(expected, emit):
     return report
 
 
-def install_phase(stage, phase):
+def publish_progress(attempt, phase, **details):
+    if not re.fullmatch(r"[a-f0-9]{32}", attempt):
+        return
+    # The only public file is a bounded status record, not the staged package,
+    # credentials or approval state. Replace atomically for concurrent reads.
+    if not PUBLIC_PROGRESS.parent.is_dir():
+        return
+    pending = PUBLIC_PROGRESS.with_suffix(".new")
+    try:
+        put(pending, json.dumps({"attempt": attempt, "phase": phase, **details}))
+        pending.chmod(0o644)
+        pending.replace(PUBLIC_PROGRESS)
+    except OSError:
+        pending.unlink(missing_ok=True)
+
+
+def install_phase(stage, phase, attempt=""):
     pending = stage / "progress.new"
     put(pending, phase)
     pending.replace(stage / "progress")
+    publish_progress(attempt, phase)
 
 
 def check_installed_version(m):
@@ -552,15 +572,18 @@ def install_staged():
     if not stage.is_dir():
         return 1
     result, rc = "Install failed. See the zervelop tools installer journal.", 1
+    offer = read(stage / "approved-offer")
+    attempt = read(stage / "progress-id")
+    restart = False
     try:
-        install_phase(stage, "verify")
+        install_phase(stage, "verify", attempt)
         m = cable.verify(stage, stage / "signer.der")
-        if read(stage / "approved-offer") != keys.token_for(stage):
+        if offer != keys.token_for(stage):
             raise Problem("The staged package no longer matches the approved offer.")
         deb = cable.inspect_deb(stage, m)
         package, version = m["package"], m["version"]
         check_installed_version(m)
-        install_phase(stage, "dependencies")
+        install_phase(stage, "dependencies", attempt)
         simulate = subprocess.run(["/usr/bin/apt-get", "--simulate", "--no-remove",
                                    "install", str(deb)], capture_output=True, text=True,
                                   timeout=20, env=ENV)
@@ -570,16 +593,17 @@ def install_staged():
                     raise Problem("Install dependencies separately using Gh0st first.")
         if simulate.returncode:
             raise Problem("Install dependencies separately using Gh0st first.")
-        install_phase(stage, "apply")
+        install_phase(stage, "apply", attempt)
         subprocess.run(["/usr/bin/dpkg", "--install", str(deb)], check=True,
                        timeout=105, env={**ENV, "DEBIAN_FRONTEND": "noninteractive"})
-        install_phase(stage, "confirm")
+        install_phase(stage, "confirm", attempt)
         installed = subprocess.run(["/usr/bin/dpkg-query", "-W",
                                     "-f=${db:Status-Status}|${Version}", package],
                                    capture_output=True, text=True, check=True, env=ENV)
         if installed.stdout == f"installed|{version}":
             label = "zervelop tools" if cable.is_self_update(m) else package
             result, rc = f"Installed {label} {version}.", 0
+            restart = cable.is_self_update(m)
     except (Problem, cable.Invalid) as e:
         result = str(e)
     except (OSError, subprocess.SubprocessError) as e:
@@ -587,6 +611,7 @@ def install_staged():
     finally:
         put(RUN / "install-result", result)
         shutil.rmtree(stage)
+        publish_progress(attempt, "failed" if rc else "done", result=result, restart=restart)
     return rc
 
 
@@ -803,13 +828,16 @@ def request(conn, user, progress=None):
         return status()
     if action in ("install", "wired-install"):
         fields = {"action", "password", "offer"}
-        if (fields <= set(obj) <= fields | {"progress", "trust"}
+        if (fields <= set(obj) <= fields | {"progress", "trust", "attempt"}
                 and ("progress" not in obj or obj["progress"] is True)
-                and ("trust" not in obj or obj["trust"] in ("once", "always"))):
+                and ("trust" not in obj or obj["trust"] in ("once", "always"))
+                and ("attempt" not in obj or (isinstance(obj["attempt"], str)
+                     and re.fullmatch(r"[a-f0-9]{32}", obj["attempt"])))):
             authenticate(user, obj["password"])
             opts = {"progress": progress} if obj.get("progress") else {}
-            if "trust" in obj:
-                opts["trust"] = obj["trust"]
+            for field in ("trust", "attempt"):
+                if field in obj:
+                    opts[field] = obj[field]
             queue_install(obj["offer"], use_wired=action == "wired-install", **opts)
             return status()
     raise Problem("Invalid request.")

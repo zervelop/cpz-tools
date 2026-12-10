@@ -1,5 +1,7 @@
 """Exercise view construction with the actual Gh0st SDK row API."""
 import importlib.util
+import json
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -49,6 +51,57 @@ class Views(unittest.TestCase):
         self.assertEqual(len(self.page.rows()), 2)
         self.page.link["wired"] = {"paired": False}
         self.assertEqual(self.page.rows()[0][0]._label, "Pair a computer")
+
+    def test_install_progress_survives_missing_helper_and_only_prompts_for_current_attempt(self):
+        page = self.page
+        page.view, page.install_attempt, page.install_deadline = "installer", "5" * 32, float("inf")
+        cx, ui = Mock(in_front=True), Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            progress = Path(folder) / "install.json"
+            with patch.object(app, "INSTALL_PROGRESS", progress), patch.object(page, "issue") as issue:
+                def record(phase, attempt=None, **kw):
+                    progress.write_text(json.dumps({"attempt": attempt or page.install_attempt,
+                                                    "phase": phase, **kw}))
+                    page.refresh(cx)
+
+                page.refresh(cx)
+                record("done", "a" * 32, restart=True)
+                cx.ask.assert_not_called()
+                record("dependencies")
+                record("apply")
+                page.draw_installer(ui)
+                ui.progress.assert_called_once_with("Applying package…", 60)
+                record("confirm")
+                cx.ask.assert_not_called()
+                record("done", restart=True, result="Installed zervelop tools 1.0.0.")
+                issue.assert_not_called()
+                cx.ask.assert_called_once()
+                cx.quit.assert_not_called()
+                cx.ask.call_args.args[1](cx, Mock(yes=True))
+                cx.quit.assert_called_once()
+
+    def test_failed_install_never_prompts_to_restart(self):
+        self.page.view, self.page.install_attempt, self.page.install_deadline = "installer", "5" * 32, float("inf")
+        cx = Mock(in_front=True)
+        with tempfile.TemporaryDirectory() as folder:
+            progress = Path(folder) / "install.json"
+            progress.write_text(json.dumps({"attempt": "5" * 32, "phase": "failed",
+                                            "result": "Install failed.", "restart": False}))
+            with patch.object(app, "INSTALL_PROGRESS", progress):
+                self.page.refresh(cx)
+                cx.ask.assert_not_called()
+                self.assertEqual(self.page.install_state["phase"], "failed")
+
+    def test_only_actionable_rows_have_icons(self):
+        self.page.computers = [{"name": "Pi4", "key": "a" * 64}]
+        for state in ({}, {"enabled": True, "can_toggle": True,
+                           "wired": {"paired": True, "paired_mac": "02:00:00:00:00:03"}},
+                      {"can_toggle": False, "wired": {"paired": False}}):
+            self.page.link = state
+            for view in ("status", "ethernet", "keys", "paired-ethernet", "key", "details", "trust", "pair-review"):
+                self.page.view = view
+                for row, action in self.page.rows():
+                    self.assertEqual(bool(row._icon), bool(action), (view, row._label))
 
     def test_main_footer_shows_the_packaged_version_at_the_bottom(self):
         self.page.version = "3.2.1"
