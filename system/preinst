@@ -6,5 +6,8 @@ if [ "$1" = upgrade ] && [ -d /run/systemd/system ]; then
     if [ -f /usr/lib/systemd/system/usbtools-wired.service ]; then
         systemctl stop usbtools-wired.service
     fi
+    if [ -f /usr/lib/systemd/system/usbtools-wired-pair.service ]; then
+        systemctl stop usbtools-wired-pair.service
+    fi
     systemctl start usbeth-cleanup.service
 fi

@@ -6,7 +6,22 @@ and the development computer. Don't attach an installer session to a LAN
 or switch. The app asks to approve unknown signing keys and still requires separate approval
 and the device password for every install.
 
-## One-time provisioning (administrator)
+## Pair from the Cardputer
+
+Switch to Host mode, open **Install via Ethernet**, then choose to find
+the wired computer. Connect a direct cable to a port using automatic
+IPv4, or reconnect the cable if the computer already tried DHCP before
+the pairing screen opened. Compare the detected Ethernet MAC with the
+sender's wired MAC and confirm it on the Cardputer. No Cardputer terminal
+is needed. Setup only inspects the onboard hub's first port ([M5Stack
+wiring](https://docs.m5stack.com/en/CardputerZero#usb-20)) and does not
+give out an address until the peer is confirmed.
+
+On the sending computer, use a DHCP client profile for this port with
+no default route or DNS. The app does not configure the sender's OS.
+Pairing the cable does not approve the sender's app signing key.
+
+## Manual provisioning (alternative for administrators)
 
 Enrol the onboard CPZ port and the development computer's wired port.
 There is no automatic selection of an arbitrary Ethernet or Wi-Fi device.
@@ -60,6 +75,7 @@ There is no automatic selection of an arbitrary Ethernet or Wi-Fi device.
 ```sh
 sudo unshare --net bash tests/wired-netns.sh
 sudo unshare --mount --net bash tests/wired-session.sh
+sudo unshare --net bash tests/pairing-netns.sh
 ```
 
 The tests exercise paired DHCP, refusal of an already configured port,

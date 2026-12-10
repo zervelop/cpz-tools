@@ -115,7 +115,9 @@ class Views(unittest.TestCase):
         cx, ui = Mock(in_front=True), Mock()
         self.page.draw(ui)
         ui.heading.assert_called_once_with("Pair the Ethernet port")
-        self.page.advance_installer(cx)
+        with patch.object(self.page, "advance_pairing") as pairing:
+            self.page.advance_installer(cx)
+            pairing.assert_called_once()
         cx.ask.assert_not_called()
         self.page.link["wired"] = {"paired": True, "installer": True, "phase": "Connected"}
         with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
@@ -140,6 +142,24 @@ class Views(unittest.TestCase):
         self.page.link["wired"]["usb_active"] = False
         self.page.advance_installer(cx)
         cx.ask.assert_called_once()
+
+    def test_pairing_wizard_never_saves_without_confirming_exact_candidate(self):
+        self.page.view, self.page.wired = "installer", True
+        self.page.link = {"wired": {"paired": False, "mode": "host"}}
+        cx = Mock(in_front=True)
+        with patch.object(self.page, "issue") as issue:
+            self.page.advance_installer(cx)
+            cx.ask.call_args.args[1](cx, Mock(yes=True))
+            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
+            issue.assert_called_once_with(cx, "wired-pair-start", password="fixture")
+            issue.reset_mock()
+            self.page.link["wired"].update(pairing=True, pair_ticket="abc", peer="02:00:00:00:00:01")
+            self.page.advance_installer(cx)
+            self.assertIn("02:00:00:00:00:01", cx.ask.call_args.args[0].line)
+            cx.ask.call_args.args[1](cx, Mock(yes=True))
+            issue.assert_not_called()
+            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
+            issue.assert_called_once_with(cx, "wired-pair-confirm", password="fixture", ticket="abc")
 
     def test_unknown_signer_is_deny_first_and_never_installs(self):
         self.page.view, self.page.wired = "installer", True

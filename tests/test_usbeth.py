@@ -174,6 +174,32 @@ class UsbEth(unittest.TestCase):
             self.request({"action": "forget-key", "key": "ab", "password": "pw"})
             store.return_value.forget.assert_called_once_with("ab")
 
+    def test_pairing_only_selects_the_permanent_port_one_adapter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            net = t / "net"
+            hub = t / "1-1"
+            hub.mkdir()
+            net.mkdir()
+            for port in (1, 2):
+                child = f"1-1.{port}"
+                dev = hub / child / (child + ":1.0")
+                dev.mkdir(parents=True)
+                (t / "fixture_driver").mkdir(exist_ok=True)
+                (dev / "driver").symlink_to(t / "fixture_driver")
+                nic = net / f"eth{port}"
+                nic.mkdir()
+                (nic / "device").symlink_to(dev)
+                (nic / "type").write_text("1")
+                (nic / "address").write_text(f"02:00:00:00:00:0{port}")
+                (nic / "addr_assign_type").write_text("0")
+            iface, data = u.pairing.onboard(net, hub)
+            self.assertEqual(iface, "eth1")
+            self.assertEqual(data["usb_interface"], "1-1.1:1.0")
+            (net / "eth1" / "addr_assign_type").write_text("1")
+            with self.assertRaisesRegex(ValueError, "built-in"):
+                u.pairing.onboard(net, hub)
+
     def test_detects_the_live_usb_role(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

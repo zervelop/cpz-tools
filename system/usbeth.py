@@ -21,6 +21,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cable
 import keys
+import pairing
 import wired
 
 CONFIG = Path("/sys/kernel/config/usb_gadget")
@@ -348,7 +349,7 @@ def prepare_wired():
     keys.clear_once(RUN, True)
     if usb_role() != "host":
         raise Problem("Switch the Cardputer to Host mode to use its Ethernet port.")
-    if not wired.CONFIG.is_file():
+    if not pairing.config_for(STATE).is_file():
         raise Problem("The Ethernet port and host must be paired first.")
     if read(GADGET / "UDC"):
         raise Problem("Turn off USB Ethernet and switch the Cardputer to Host mode.")
@@ -357,9 +358,38 @@ def prepare_wired():
         raise Problem("Could not open the Ethernet port. Check Host mode and make sure the port is not in use.")
 
 
+def prepare_pair():
+    if usb_role() != "host" or read(GADGET / "UDC"):
+        raise Problem("Switch to Host mode and turn off USB Ethernet first.")
+    if pairing.config_for(STATE).is_file() or wired.phase() != "Off":
+        raise Problem("The Ethernet port is already paired or in use.")
+    p = run(SYSTEMCTL, "--no-ask-password", "start", pairing.PAIR_SERVICE, allow=True)
+    if p.returncode:
+        raise Problem("Could not open the built-in Ethernet port. Make sure it is not in use.")
+
+
+def finish_pair(ticket):
+    if not isinstance(ticket, str) or not re.fullmatch(r"[a-f0-9]{32}", ticket):
+        raise Problem("Invalid pairing. Try again.")
+    proposal = pairing.candidate()
+    if proposal.get("ticket") != ticket or pairing.config_for(STATE).exists():
+        raise Problem("The pairing request changed or expired. Try again.")
+    if usb_role() != "host" or read(GADGET / "UDC"):
+        raise Problem("Switch to Host mode and turn off USB Ethernet first.")
+    config = proposal["config"]
+    try:
+        _, local = pairing.onboard(NET, HUB)
+    except (OSError, ValueError):
+        raise Problem("The built-in Ethernet port is unavailable.") from None
+    if any(config.get(k) != v for k, v in local.items()):
+        raise Problem("The Ethernet port changed. Try pairing again.")
+    run(SYSTEMCTL, "--no-ask-password", "stop", pairing.PAIR_SERVICE)
+    keys.save(pairing.config_for(STATE), config)
+
+
 def stop_wired():
     keys.clear_once(RUN, True)
-    p = run(SYSTEMCTL, "--no-ask-password", "stop", wired.SERVICE, allow=True)
+    p = run(SYSTEMCTL, "--no-ask-password", "stop", pairing.PAIR_SERVICE, wired.SERVICE, allow=True)
     if p.returncode:
         raise Problem("Could not stop the Ethernet session.")
 
@@ -583,9 +613,13 @@ def link_phase(state, carrier):
 def status():
     wired_phase = wired.phase()
     udc = read(GADGET / "UDC")
-    extras = {"wired": {"paired": wired.CONFIG.is_file(), "phase": wired_phase,
+    proposal = pairing.candidate()
+    extras = {"wired": {"paired": pairing.config_for(STATE).is_file(), "phase": wired_phase,
+                         "pairing": (pairing.PAIR_RUN / "active").is_file(),
                          "installer": wired_phase != "Off", "mode": usb_role(),
-                         "usb_active": bool(udc)},"install_result": ("Installing…" if (RUN / "install-ready").exists()
+                         "usb_active": bool(udc),
+                         "peer": proposal.get("config", {}).get("peer_mac"),
+                         "pair_ticket": proposal.get("ticket"), "pair_error": proposal.get("error")},"install_result": ("Installing…" if (RUN / "install-ready").exists()
                                   else read(RUN / "install-result")),
               "installer": (RUN / "installer").exists(),
               "dhcp_wanted": dhcp_wanted()}
@@ -670,7 +704,11 @@ def request(conn, user):
     if action == "installer-cancel" and set(obj) == {"action"}:
         cancel_installer()
         return status()
-    changes = {"wired-prepare": prepare_wired, "enable": start, "disable": stop, "installer-prepare": prepare_installer,
+    if action == "wired-pair-confirm" and set(obj) == {"action", "ticket", "password"}:
+        authenticate(user, obj["password"])
+        finish_pair(obj["ticket"])
+        return status()
+    changes = {"wired-pair-start": prepare_pair, "wired-prepare": prepare_wired, "enable": start, "disable": stop, "installer-prepare": prepare_installer,
                "dhcp-on": lambda: dhcp_preference(True), "dhcp-off": lambda: dhcp_preference(False),
                "installer-on": lambda: installer_toggle(True), "installer-off": lambda: installer_toggle(False)}
     if isinstance(action, str) and action in changes and set(obj) == {"action", "password"}:

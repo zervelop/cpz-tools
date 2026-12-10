@@ -18,9 +18,10 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cable
 import keys
+import pairing
 import wired
 
-CONFIG = Path("/etc/usbtools/direct-ethernet.json")
+CONFIG = pairing.config_for(Path("/var/lib/usbeth"))
 RUN = Path("/run/usbeth-wired")
 NET = Path("/sys/class/net")
 USB = Path("/sys/bus/usb/devices")
@@ -165,12 +166,31 @@ def worker():
             dhcp.wait(timeout=3)
 
 
-def supervise():
-    config = enrollment()
-    iface = find_port(config)
+def pair_worker():
+    iface, identity = json.loads(sys.stdin.readline())
+    command("sysctl", "-qw", "net.ipv6.conf.all.disable_ipv6=1", "net.ipv4.ip_forward=0")
+    nobody = pwd.getpwnam("nobody")
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800)) as sock:
+        sock.bind((iface, 0x0800))
+        with (pairing.PAIR_RUN / "pending").open("w+") as report:
+            command("ip", "link", "set", "dev", iface, "up")
+            os.setgroups([])
+            os.setgid(nobody.pw_gid)
+            os.setuid(nobody.pw_uid)
+            print("ready", flush=True)
+            pairing.watch(sock, identity, report)
+
+
+def supervise(pair=False):
+    hub = USB / "1-1"
+    if pair:
+        iface, config = pairing.onboard(NET, hub)
+    else:
+        config = enrollment()
+        iface = find_port(config)
     assert_idle(iface)
     # Close the session if the controlling unit stops, including after upgrades.
-    child = subprocess.Popen(["unshare", "--net", sys.executable, "-I", __file__, "--worker"],
+    child = subprocess.Popen(["unshare", "--net", sys.executable, "-I", __file__, "--pair-worker" if pair else "--worker"],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              env=ENV, text=True)
     try:
@@ -180,20 +200,27 @@ def supervise():
             if time.monotonic() > deadline:
                 raise RuntimeError("Ethernet isolation did not start.")
             time.sleep(.02)
-        if find_port(config) != iface:
+        if (pairing.onboard(NET, hub) != (iface, config) if pair else find_port(config) != iface):
             raise ValueError("The enrolled Ethernet port changed during setup.")
         assert_idle(iface)
         command("ip", "link", "set", "dev", iface, "netns", str(child.pid))
-        child.stdin.write(iface + " " + config["peer_mac"] + "\n")
+        child.stdin.write((json.dumps([iface, config]) if pair else iface + " " + config["peer_mac"]) + "\n")
         child.stdin.close()
         if not select.select([child.stdout], [], [], 4)[0] or child.stdout.readline().strip() != "ready":
             raise RuntimeError("Ethernet installer failed to start.")
+        if pair:
+            (pairing.PAIR_RUN / "active").touch()
         notify_socket = os.environ.get("NOTIFY_SOCKET")
         if notify_socket:
             with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notification:
                 notification.connect("\0" + notify_socket[1:] if notify_socket.startswith("@") else notify_socket)
                 notification.sendall(b"READY=1")
-        return child.wait()
+        code = child.wait()
+        if pair and not code:
+            (pairing.PAIR_RUN / "pending").replace(pairing.RESULT)
+            # Keep the root-owned result available until confirmation or expiry.
+            time.sleep(60)
+        return code
     finally:
         if child.poll() is None:
             child.terminate()
@@ -207,6 +234,10 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, shutdown)
     if sys.argv[1:] == ["--worker"]:
         worker()
+    elif sys.argv[1:] == ["--pair-worker"]:
+        pair_worker()
+    elif sys.argv[1:] == ["--pair"]:
+        raise SystemExit(supervise(pair=True))
     elif not sys.argv[1:]:
         raise SystemExit(supervise())
     else:

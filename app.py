@@ -27,6 +27,8 @@ class UsbEth(g.Page):
         self.action = ""
         self.message = ""
         self.setup_asked = False
+        self.pair_asked = False
+        self.pair_ticket = None
         self.dialog_open = False
         self.seen_offers = set()
         self.denied_keys = set()
@@ -241,8 +243,16 @@ class UsbEth(g.Page):
             ui.heading("Turn off USB Ethernet")
             ui.text("Close this screen, then switch off USB Ethernet before using the wired port.")
         elif self.wired and not status.get("paired"):
-            ui.heading("Pair the Ethernet port")
-            ui.text("One-time setup is needed before the first Ethernet install.")
+            if status.get("pair_error"):
+                ui.heading("Could not find the computer")
+                ui.text(status["pair_error"])
+                ui.text("Back out and reopen this screen to retry.")
+            elif status.get("pairing"):
+                ui.heading("Looking for the computer")
+                ui.text("Connect it directly with Ethernet. If already connected, unplug and reconnect once.")
+            else:
+                ui.heading("Pair the Ethernet port")
+                ui.text("Only needed before the first wired install.")
         elif not status.get("installer"):
             ui.heading("Set up Ethernet install" if self.wired else "Set up USB install")
             ui.text("Switch to Host mode to use the Ethernet port." if self.wired else
@@ -261,7 +271,8 @@ class UsbEth(g.Page):
 
     def open_installer(self, cx, wired=False):
         self.wired = wired
-        self.setup_asked = False
+        self.setup_asked = self.pair_asked = False
+        self.pair_ticket = None
         self.seen_offers.clear()
         self.denied_keys.clear()
         self.message = ""
@@ -274,8 +285,10 @@ class UsbEth(g.Page):
         status = self.install_status()
         if not self.link or self.link.get("install_result") == "Installing…":
             return
-        if self.wired and (status.get("mode") in ("slave", "unknown") or
-                           status.get("usb_active") or not status.get("paired")):
+        if self.wired and (status.get("mode") in ("slave", "unknown") or status.get("usb_active")):
+            return
+        if self.wired and not status.get("paired"):
+            self.advance_pairing(cx, status)
             return
         if status.get("installer"):
             if status.get("phase") == "Connected":
@@ -308,6 +321,40 @@ class UsbEth(g.Page):
             explanation = "Use the paired Ethernet port? This opens a private link in Host mode."
         cx.ask(g.Dialog.confirm(self.install_title(), explanation, yes="Enable"), agreed)
 
+    def advance_pairing(self, cx, status):
+        if status.get("pair_error"):
+            return
+        ticket = status.get("pair_ticket")
+        if ticket and ticket != self.pair_ticket:
+            self.pair_ticket = ticket
+            action, title = "wired-pair-confirm", "Pair this computer?"
+            explanation = "Ethernet MAC: " + status["peer"]
+            fields = {"ticket": ticket}
+        elif status.get("pairing") or self.pair_asked:
+            return
+        else:
+            self.pair_asked = True
+            action, title = "wired-pair-start", "Find the wired computer?"
+            explanation = "Use a direct cable, not a router or switch."
+            fields = {}
+        self.dialog_open = True
+
+        def authorised(cx, answer):
+            self.dialog_open = False
+            if answer.yes and self.view == "installer":
+                self.issue(cx, action, password=answer.text, **fields)
+            else:
+                self.back(cx)
+
+        def agreed(cx, answer):
+            if answer.yes:
+                cx.ask(g.Dialog.device_password(), authorised)
+            else:
+                self.dialog_open = False
+                self.back(cx)
+
+        cx.ask(g.Dialog.confirm(title, explanation, yes="Continue"), agreed)
+
     def key(self, key, cx):
         if self.view == "installer":
             return
@@ -325,8 +372,8 @@ class UsbEth(g.Page):
             self.goto(cx, "keys")
             return False
         if self.view == "installer":
-            if (self.install_status().get("installer") or
-                    (self.id and self.action in ("installer-prepare", "wired-prepare"))):
+            if (self.install_status().get("installer") or self.install_status().get("pairing") or
+                    (self.id and self.action in ("installer-prepare", "wired-prepare", "wired-pair-start", "wired-pair-confirm"))):
                 self.close_pending = self.install_action("installer-cancel", "wired-cancel")
             self.message = ""
             self.goto(cx, "status")
@@ -451,7 +498,7 @@ class UsbEth(g.Page):
             if self.close_pending:
                 op, self.close_pending = self.close_pending, ""
                 self.issue(cx, op)
-            elif ok and (action in ("status", "installer-prepare", "wired-prepare") or "trust-" in action):
+            elif ok and (action in ("status", "installer-prepare", "wired-prepare", "wired-pair-start", "wired-pair-confirm") or "trust-" in action):
                 self.advance_installer(cx)
             cx.redraw()
 
