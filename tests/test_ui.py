@@ -195,7 +195,7 @@ class Views(unittest.TestCase):
         self.page.view = "installer"
         for wired, state in (
             (False, {}),
-            (False, {"enabled": True, "installer": False}),
+            (False, {"enabled": True, "installer": False, "wired": {"mode": "slave"}}),
             (True, {"wired": {"mode": "host", "paired": True, "installer": False}}),
         ):
             with self.subTest(wired=wired, state=state):
@@ -206,7 +206,7 @@ class Views(unittest.TestCase):
 
     def test_waiting_screen_checks_without_a_button(self):
         self.page.view = "installer"
-        self.page.link = {"enabled": True, "installer": True, "trusted": True, "phase": "Connected"}
+        self.page.link = {"enabled": True, "installer": True, "trusted": True, "phase": "Connected", "wired": {"mode": "slave"}}
         cx, ui = Mock(in_front=True), self.splash_ui()
         with patch.object(self.page, "issue") as issue:
             self.page.advance_installer(cx)
@@ -230,7 +230,7 @@ class Views(unittest.TestCase):
                 with self.subTest(wired=wired, prepared=prepared):
                     page.wired = wired
                     state = {"mode": "host", "paired": True, "installer": prepared, "phase": "Connected"}
-                    page.link = {"install_result": history, **({"wired": state} if wired else state)}
+                    page.link = {"install_result": history, **({"wired": state} if wired else {**state, "wired": {"mode": "slave"}})}
                     page.id, page.action = 42, "wired-preview" if wired else "preview"
                     page.answer = {"ok": False, "error": "zervelop tools is already on this version or newer."}
                     page.job(42, Mock(kind=app.g.JobEvent.DONE, code=1), Mock())
@@ -274,8 +274,9 @@ class Views(unittest.TestCase):
 
     def test_setup_prompts_once_before_running_password_gated_prepare(self):
         self.page.view = "installer"
-        self.page.link = {"enabled": False, "can_toggle": True, "installer": False, "trusted": True}
+        self.page.link = {"enabled": False, "can_toggle": True, "installer": False, "trusted": True, "wired": {"mode": "slave"}}
         cx = Mock(in_front=True)
+        self.page.check_mode_before_password = lambda cx, wired, callback: cx.ask(app.g.Dialog.device_password(), callback)
         with patch.object(self.page, "issue") as issue:
             self.page.advance_installer(cx)
             self.page.advance_installer(cx)
@@ -308,7 +309,7 @@ class Views(unittest.TestCase):
 
     def test_wired_requires_pairing_and_backs_out_without_touching_usb(self):
         self.page.view, self.page.wired = "installer", True
-        self.page.link = {"trusted": True, "installer": True, "phase": "Connected"}
+        self.page.link = {"trusted": True, "installer": True, "phase": "Connected", "wired": {"mode": "host"}}
         cx, ui = Mock(in_front=True), Mock()
         self.page.draw(ui)
         ui.message.assert_called_once_with("network", "Pair Ethernet")
@@ -316,7 +317,7 @@ class Views(unittest.TestCase):
             self.page.advance_installer(cx)
             pairing.assert_called_once()
         cx.ask.assert_not_called()
-        self.page.link["wired"] = {"paired": True, "installer": True, "phase": "Connected"}
+        self.page.link["wired"] = {"paired": True, "mode": "host", "installer": True, "phase": "Connected"}
         with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
             self.page.advance_installer(cx)
             issue.assert_called_once_with(cx, "wired-preview")
@@ -324,6 +325,43 @@ class Views(unittest.TestCase):
             self.page.back(cx)
             issue.assert_called_once_with(cx, "wired-cancel")
         self.assertEqual(self.page.view, "status")
+
+    def test_live_mode_is_rechecked_before_the_setup_password(self):
+        page = self.page
+        for wired, initial, changed in ((False, "slave", "host"), (True, "host", "slave")):
+            with self.subTest(wired=wired):
+                page.view, page.wired = "installer", wired
+                page.setup_asked = page.dialog_open = False
+                page.link = {"can_toggle": True, "wired": {"mode": initial, "paired": True}}
+                cx = Mock(in_front=True)
+                cx.spawn_with_input.return_value = 42
+                page.advance_installer(cx)
+                cx.ask.call_args.args[1](cx, Mock(yes=True))
+                cx.ask.assert_called_once()
+                self.assertEqual(page.action, "status")
+                page.answer = {"ok": True, "status": {"wired": {"mode": changed, "paired": True}}}
+                page.job(42, Mock(kind=app.g.JobEvent.DONE, code=0), cx)
+                cx.ask.assert_called_once()
+                cx.toast.assert_called_once_with(f"Switch to {initial.title()} mode")
+                self.assertFalse(page.dialog_open)
+                self.assertFalse(page.setup_asked)
+
+    def test_usb_offered_mode_must_be_slave_but_off_is_always_available(self):
+        page = self.page
+        cx = Mock(in_front=True)
+        page.view = "installer"
+        page.link = {"can_toggle": True, "wired": {"mode": "host"}}
+        page.advance_installer(cx)
+        cx.ask.assert_not_called()
+        page.view = "ethernet"
+        self.assertIsNone(page.rows()[0][1])
+        page.toggle(cx)
+        cx.ask.assert_not_called()
+        page.link["enabled"] = True
+        self.assertIsNotNone(page.rows()[0][1])
+        page.toggle(cx)
+        cx.ask.call_args.args[1](cx, Mock(yes=True))
+        self.assertEqual(cx.ask.call_args.args[0].kind, app.g.Dialog.device_password().kind)
 
     def test_wired_waits_for_host_before_setup(self):
         self.page.view, self.page.wired = "installer", True
@@ -354,6 +392,7 @@ class Views(unittest.TestCase):
         self.page.link = {"wired": {"paired": False, "mode": "host", "pair_error": "Previous failure."}}
         self.page.pair_started = True
         ui, cx = Mock(), Mock(in_front=True)
+        self.page.check_mode_before_password = lambda cx, wired, callback: cx.ask(app.g.Dialog.device_password(), callback)
         self.page.draw(ui)
         ui.heading.assert_called_once_with("Pairing failed")
         ui.text.assert_called_once_with("Previous failure.")
@@ -372,6 +411,7 @@ class Views(unittest.TestCase):
         self.page.view, self.page.wired = "installer", True
         self.page.link = {"wired": {"paired": False, "mode": "host"}}
         cx = Mock(in_front=True)
+        self.page.check_mode_before_password = lambda cx, wired, callback: cx.ask(app.g.Dialog.device_password(), callback)
         with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
             self.page.advance_installer(cx)
             cx.ask.call_args.args[1](cx, Mock(yes=True))

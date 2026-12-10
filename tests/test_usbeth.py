@@ -76,7 +76,7 @@ class UsbEth(unittest.TestCase):
             start.assert_not_called()
 
     def test_toggle_verifies_password_and_has_no_extra_arguments(self):
-        with (patch.object(u,"status",return_value={"enabled":True}),
+        with (patch.object(u,"status",return_value={"enabled":True}), patch.object(u,"usb_role",return_value="slave"),
               patch.object(u,"authenticate") as auth, patch.object(u,"start") as start):
             with self.assertRaises(u.Problem):
                 self.request({"action":"enable","password":"fixture","interface":"eth0"})
@@ -233,6 +233,7 @@ class UsbEth(unittest.TestCase):
 
     def test_install_setup_auth_and_cancel_only_narrows_permission(self):
         with (patch.object(u, "authenticate") as auth, patch.object(u, "prepare_installer") as prepare,
+              patch.object(u, "usb_role", return_value="slave"),
               patch.object(u, "cancel_installer") as cancel, patch.object(u, "status", return_value={})):
             with self.assertRaises(u.Problem):
                 self.request({"action": "installer-prepare"})
@@ -242,6 +243,17 @@ class UsbEth(unittest.TestCase):
             self.request({"action": "installer-cancel"})
             cancel.assert_called_once()
             auth.assert_called_once()
+
+    def test_wrong_setup_role_is_refused_before_authentication(self):
+        for action, mode, expected in (
+            ("enable", "host", "Slave"), ("installer-prepare", "unknown", "Slave"),
+            ("wired-prepare", "slave", "Host"), ("wired-pair-start", "slave", "Host"),
+        ):
+            with (self.subTest(action=action), patch.object(u, "usb_role", return_value=mode),
+                  patch.object(u, "authenticate") as auth):
+                with self.assertRaisesRegex(u.Problem, f"Switch to {expected} mode"):
+                    self.request({"action": action, "password": "fixture"})
+                auth.assert_not_called()
 
     def test_self_update_requires_a_strictly_newer_version(self):
         offer = {"package": "usbeth", "version": "0.4.0", "purpose": "usbtools-update"}

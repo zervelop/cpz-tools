@@ -79,6 +79,7 @@ class UsbEth(g.Page):
         self.computers = []
         self.focus_key = None
         self.close_pending = ""
+        self.mode_check = None
 
     def title(self):
         return {"status": "zervelop tools", "installer": self.install_title(),
@@ -95,6 +96,25 @@ class UsbEth(g.Page):
 
     def install_action(self, usb, ethernet):
         return ethernet if self.wired else usb
+
+    def mode_blocker(self, wired):
+        current = self.link.get("wired", {}).get("mode")
+        expected = "host" if wired else "slave"
+        return "" if current == expected else f"Switch to {expected.title()} mode"
+
+    def check_mode_before_password(self, cx, wired, authorised):
+        """Refresh the switch state after the user accepts the setup prompt."""
+        if self.id:
+            self.dialog_open = False
+            self.setup_asked = self.pair_asked = False
+            return
+        self.dialog_open = True
+        self.mode_check = (self.view, wired, authorised)
+        self.issue(cx, "status")
+        if not self.id:
+            self.mode_check = None
+            self.dialog_open = False
+            self.setup_asked = self.pair_asked = False
 
     def icon(self):
         return "network"
@@ -335,7 +355,9 @@ class UsbEth(g.Page):
             ]
         if self.view == "ethernet":
             title = "Clear stalled link" if s.get("stale") else "USB Ethernet"
-            details = s.get("hint") or "Checking USB controller…"
+            mode_blocker = self.mode_blocker(False) if s and not (ethernet or s.get("stale")) else ""
+            ready = ready and not mode_blocker
+            details = mode_blocker or s.get("hint") or "Checking USB controller…"
             dhcp_on = bool(ethernet and dhcp)
             return [
                 (g.Row.link(title, value=phase, icon="power" if ready else "", disabled="" if ready else details),
@@ -424,8 +446,8 @@ class UsbEth(g.Page):
         icon, detail = "network", ""
         if not self.link:
             icon, label = "settings", "Setting up..."
-        elif self.wired and status.get("mode") in ("slave", "unknown"):
-            icon, label = "info", "Switch to Host mode"
+        elif self.mode_blocker(self.wired):
+            icon, label = "info", self.mode_blocker(self.wired)
         elif self.wired and status.get("usb_active"):
             icon, label = "info", "Turn off USBEth first"
         elif self.wired and not status.get("paired"):
@@ -484,7 +506,7 @@ class UsbEth(g.Page):
         status = self.install_status()
         if not self.link or self.link.get("install_result") == "Installing…":
             return
-        if self.wired and (status.get("mode") in ("slave", "unknown") or status.get("usb_active")):
+        if self.mode_blocker(self.wired) or (self.wired and status.get("usb_active")):
             return
         if self.wired and not status.get("paired"):
             self.advance_pairing(cx, status)
@@ -509,7 +531,7 @@ class UsbEth(g.Page):
 
         def agreed(cx, answer):
             if answer.yes:
-                cx.ask(g.Dialog.device_password(), authorised)
+                self.check_mode_before_password(cx, self.wired, authorised)
             else:
                 self.dialog_open = False
                 self.back(cx)
@@ -546,7 +568,7 @@ class UsbEth(g.Page):
 
         def agreed(cx, answer):
             if answer.yes:
-                cx.ask(g.Dialog.device_password(), authorised)
+                self.check_mode_before_password(cx, True, authorised)
             else:
                 self.dialog_open = False
                 self.back(cx)
@@ -567,7 +589,7 @@ class UsbEth(g.Page):
                 self.goto(cx, "installer")
                 self.issue(cx, "wired-pair-confirm", ticket=ticket, password=answer.text)
 
-        cx.ask(g.Dialog.device_password(), authorised)
+        self.check_mode_before_password(cx, True, authorised)
 
     def key(self, key, cx):
         if self.view == "trust-key" or (self.view == "installer" and not (self.show_close_app() or self.install_password_error)):
@@ -621,17 +643,27 @@ class UsbEth(g.Page):
         on = self.link.get("enabled") or self.link.get("stale")
         if not self.link.get("can_toggle"):
             return
+        if not on and (blocked := self.mode_blocker(False)):
+            cx.toast(blocked)
+            return
         action = "disable" if on else "enable"
 
         def checked(cx, answer):
+            self.dialog_open = False
             if answer.yes:
                 self.issue(cx, action, password=answer.text)
 
         def agreed(cx, answer):
             if answer.yes:
-                cx.ask(g.Dialog.device_password(), checked)
+                if on:
+                    cx.ask(g.Dialog.device_password(), checked)
+                else:
+                    self.check_mode_before_password(cx, False, checked)
+            else:
+                self.dialog_open = False
 
         phrase = "Disconnect the USB network link?" if on else "Start the private USB cable link?"
+        self.dialog_open = True
         cx.ask(g.Dialog.confirm("USB Ethernet", phrase, yes="Continue"), agreed)
 
     def feature(self, cx, name, label, on):
@@ -741,8 +773,35 @@ class UsbEth(g.Page):
                 self.message = "" if error in NO_UPDATE_MESSAGES else error
             else:
                 self.message = error or "USB operation failed."
+                if action in ("installer-prepare", "wired-prepare", "wired-pair-start", "wired-pair-confirm"):
+                    if error in ("Switch to Host mode first.", "Switch to Slave mode first.", "Turn off USBEth first."):
+                        self.setup_asked = self.pair_asked = False
+                        self.pair_ticket = None
+                        self.message = ""
+                        if cx.in_front:
+                            cx.toast(error)
                 if error in PASSWORD_REJECTIONS and cx.in_front:
                     cx.toast(self.message)
+            if action == "status" and self.mode_check:
+                view, wired, authorised = self.mode_check
+                self.mode_check = None
+                blocked = self.mode_blocker(wired)
+                if ok and wired and self.link.get("wired", {}).get("usb_active"):
+                    blocked = blocked or "Turn off USBEth first"
+                if ok and not blocked and self.view == view and cx.in_front:
+                    cx.ask(g.Dialog.device_password(), authorised)
+                else:
+                    self.dialog_open = False
+                    self.setup_asked = self.pair_asked = False
+                    if self.view == "pair-review" and blocked:
+                        self.pair_ticket = None
+                        self.goto(cx, "installer")
+                    if blocked and cx.in_front:
+                        self.message = ""
+                        cx.toast(blocked)
+                cx.redraw()
+                if not self.close_pending:
+                    return
             if self.close_pending:
                 op, self.close_pending = self.close_pending, ""
                 self.issue(cx, op)

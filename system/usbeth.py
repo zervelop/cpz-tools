@@ -131,6 +131,16 @@ def usb_role():
     return "unknown"
 
 
+def require_setup_mode(action):
+    if action not in ("enable", "installer-prepare", "wired-prepare", "wired-pair-start", "wired-pair-confirm"):
+        return
+    expected = "host" if action.startswith("wired-") else "slave"
+    if usb_role() != expected:
+        raise Problem(f"Switch to {expected.title()} mode first.")
+    if expected == "host" and read(GADGET / "UDC"):
+        raise Problem("Turn off USBEth first.")
+
+
 def availability():
     # Like Gh0st Keyboard, arm the gadget whenever the device controller
     # exists. The host hub is a live status hint, not a gate on binding.
@@ -816,14 +826,18 @@ def request(conn, user, progress=None):
         forget_wired(obj["mac"])
         return status()
     if action == "wired-pair-confirm" and set(obj) == {"action", "ticket", "password"}:
+        require_setup_mode(action)
         authenticate(user, obj["password"])
+        require_setup_mode(action)
         finish_pair(obj["ticket"])
         return status()
     changes = {"wired-pair-start": prepare_pair, "wired-prepare": prepare_wired, "enable": start, "disable": stop, "installer-prepare": prepare_installer,
                "dhcp-on": lambda: dhcp_preference(True), "dhcp-off": lambda: dhcp_preference(False),
                "installer-on": lambda: installer_toggle(True), "installer-off": lambda: installer_toggle(False)}
     if isinstance(action, str) and action in changes and set(obj) == {"action", "password"}:
+        require_setup_mode(action)
         authenticate(user, obj["password"])
+        require_setup_mode(action)
         changes[action]()
         return status()
     if action in ("install", "wired-install"):
