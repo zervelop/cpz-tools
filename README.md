@@ -1,30 +1,72 @@
-# usbeth
+# USB Tools
 
-A Gh0st OS 0.7 app for the Cardputer Zero. Toggle a point-to-point USB Ethernet link and see the device address, cable state, observed peer IP/MAC, transfer counters and link speed. Current build: 0.2.0.
+A Gh0st OS 0.7 app for the Cardputer Zero, formerly usbeth. The launcher and
+repository are now **USB Tools** and **usbtools**. Its Debian package ID
+remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
-## Try it
+## USB Ethernet
 
-Install the ARM64 package on Gh0st OS with:
+Install with `sudo apt install ./usbtools_0.3.0_arm64.deb`. It needs
+`dnsmasq-base` (not the system-wide dnsmasq service) and `openssl`.
 
-    sudo apt install ./usbeth_0.2.0_arm64.deb
+Eject any attached Cardputer USB storage, switch to **Slave**, and connect the
+**right-hand USB-C2 port** to the host with a data cable. Open **USB Tools**
+and turn on **USB Ethernet** using the Cardputer password. You can also
+enable Ethernet in Host mode and then switch to Slave while running. As in
+[Gh0st Keyboard](https://github.com/therezor/CardPuterZeroOS/blob/v0.7.0/crates/gh0st-keyboard/src/link/usb.rs),
+the onboard hub only indicates Host when the USB device controller is
+unattached. Other USB gadgets must be off.
 
-Eject any attached USB storage first. Set the side USB switch to **Slave** and plug a data cable into the **right-hand USB-C2 port** and your host (for example Pi4). In **usbeth**, select **Turn on USB Ethernet** and confirm with the Cardputer device password. You can also enable usbeth in Host mode, then switch to Slave without rebooting. Like [Gh0st Keyboard](https://github.com/therezor/CardPuterZeroOS/blob/v0.7.0/crates/gh0st-keyboard/src/link/usb.rs), it uses the live USB controller state and only reports Host mode when the controller is unattached and the onboard hub is present. The built-in USB keyboard and other active gadgets must be turned off first. The cable uses CDC ECM Ethernet, intended for Linux and macOS. Windows and mobile hosts are not part of this first version.
+- **DHCP server** is independent. Turn it on for an automatic host address of
+  `172.31.254.1/30`; otherwise set that address manually on the host USB
+  interface only. The Cardputer is always `172.31.254.2/30`.
+- **Cable Installer** is independent of DHCP, and needs a trusted signing key.
+- Turning Ethernet off disables both tools. Nothing is enabled at boot.
+  Closing the app leaves the chosen tools running until disabled or rebooted.
+- USB peers uses the kernel neighbour table. Ping the Cardputer to populate
+  the table. This cable advertises no gateway or DNS and does not forward traffic.
 
-Leave the host's **USB Ethernet interface** set to **Automatic (DHCP)**. If you already made a manual profile for usbeth, switch only that profile to automatic. The Cardputer assigns its single peer **172.31.254.1/30** and keeps **172.31.254.2/30** for itself. It does not advertise a gateway or DNS, so the host keeps its normal Wi-Fi or Ethernet for internet. To test, run `ping -c 3 172.31.254.2` from the host.
+## Cable Installer
 
-**USB peers** reports hosts seen by the kernel, not a scan or proof of every cable device. Ping once to populate the neighbour table. Press 7 to refresh, although the view also refreshes while foregrounded. **Link details** shows speed, counters and whether usbeth’s guard is active.
+For the first setup, create an Ed25519 signing key on your trusted host:
 
-**Turn off USB Ethernet** stops DHCP, detaches the gadget and removes its own firewall table. Closing the app leaves the link up so it can be monitored later; rebooting starts with the link off. In Slave mode the hardware disconnects the USB-A and Ethernet hub, so USB-A storage isn't available at the same time.
+    umask 077
+    openssl genpkey -algorithm ED25519 -out cable-signer.pem
+    openssl pkey -in cable-signer.pem -pubout -out cable-signer.pub
 
-## Scope
+Using a trusted setup path (e.g. the mounted Cardputer SD), install **only**
+the public key as the root-owned file `/etc/usbtools/trusted.pem` (directory
+0755, public file 0644). Never copy the private key to the Cardputer or repo.
+A signer can authorize packages whose Debian scripts run as root; only sign
+packages you trust. There is no bundled signer and no unsigned fallback.
 
-DHCP is scoped to usbeth0 and stops when the link is turned off. You need the Debian `dnsmasq-base` package (not the system-wide `dnsmasq` service). No SSH, DNS service, internet sharing, default route, forwarding, or LAN changes are enabled. The Cardputer firewall guard permits only local DHCP and IPv4 ping from the expected host address and otherwise denies traffic from usbeth; usbeth is not yet a package-upload service. No password is persisted. The system helper accepts only status, enable and disable, checks the actual socket peer, and requires a device administrator password for changes. It binds only its own gadget and refuses a busy controller or overlapping subnet. It does not change existing firewall rules. The separate setup service runs three fixed module loads on demand.
+On the Linux host, use the USB link with DHCP or its static address and offer
+one package (substitute your actual interface, package name and version):
+
+    python3 tools/offer.py --interface YOUR_USB_INTERFACE --key cable-signer.pem \
+      --package cardputer-zero-restic --version 0.5.1 cardputer-zero-restic_0.5.1_arm64.deb
+
+The sender binds only to the selected interface at `172.31.254.1:8765`.
+It serves only the manifest, its signature, and a fixed copy of that package.
+If the host firewall blocks the port, allow it only on this USB interface
+from `172.31.254.2`, not on LAN/Tailscale.
+
+On the Cardputer, turn on **Cable Installer**, choose **Check for offered
+app**, review the signed name and version, and confirm with the device
+password. The Cardputer initiates all connections; it doesn't open an SSH
+or upload listener. It verifies the pinned signature, approved manifest,
+size, SHA-256 and Debian metadata. It refuses downgrades and won't upgrade
+USB Tools itself through the link. Apps are limited to 32 MiB and must have
+their dependencies already installed. Stop the sender with Ctrl+C. Check the
+USB Tools status for success, or `journalctl -u usbtools-install.service`
+on the Cardputer for package-manager errors.
 
 ## Build and test
 
-Use Gh0st's official ARM64 SDK v1 CI kit from the v0.7.0 release commit. The package includes its notices.
+    GH0ST_SDK=/path/to/gh0st-app-sdk-1-arm64 ./build-deb.sh
+    python3 -B tests/test_usbeth.py
+    sudo unshare --net bash tests/netns.sh
+    sudo unshare --net bash tests/cable-netns.sh
 
-    GH0ST_SDK=/path/to/kit ./build-deb.sh
-    python3 tests/test_usbeth.py
-
-For the packet-level test, run `sudo unshare --net bash tests/netns.sh` on a Linux build host with dnsmasq installed. It checks a DHCP lease without default routes or DNS, no reply on a second interface, and the existing ping-only policy. The new DHCP flow still needs testing on a physical Cardputer.
+The build uses the Gh0st ARM64 SDK v1. The packet test isolates its virtual
+links from the host. No system-wide network rules are changed.

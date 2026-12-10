@@ -13,6 +13,12 @@ import struct
 import subprocess
 import sys
 import time
+import shutil
+import tempfile
+
+# -I omits the script directory; only load our installed companion module.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cable
 
 CONFIG = Path("/sys/kernel/config/usb_gadget")
 GADGET = CONFIG / "zervelop-usbeth"
@@ -27,6 +33,8 @@ HOST_IP = "172.31.254.1/30"
 IP = "/usr/sbin/ip"
 SYSTEMCTL = "/usr/bin/systemctl"
 DHCP = "usbeth-dhcp.service"
+INSTALL = "usbtools-install.service"
+KEY = Path("/etc/usbtools/trusted.pem")
 TABLE = "zervelop_usbeth"
 CONFIG_NAME = "c.1"
 FUNC = "ecm.usbeth"
@@ -34,10 +42,15 @@ LANG = "0x409"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 FIREWALL = f"""
 table inet {TABLE} {{
+    chain leases {{
+    }}
+    chain installs {{
+    }}
     chain ingress {{
         type filter hook input priority -15; policy accept;
         iifname "{IFACE}" ip saddr 172.31.254.1 ip daddr 172.31.254.2 icmp type {{ echo-request, echo-reply }} accept
-        iifname "{IFACE}" ip saddr {{ 0.0.0.0, 172.31.254.1 }} ip daddr {{ 255.255.255.255, 172.31.254.3, 172.31.254.2 }} udp sport 68 udp dport 67 accept
+        iifname "{IFACE}" jump leases
+        iifname "{IFACE}" jump installs
         iifname "{IFACE}" drop
     }}
     chain routes {{
@@ -218,6 +231,144 @@ def dhcp_active():
     return run(SYSTEMCTL, "--quiet", "is-active", DHCP, allow=True).returncode == 0
 
 
+def require_link():
+    if not read(GADGET / "UDC") or not (RUN / "firewall-owned").exists() or not firewall_present():
+        raise Problem("Turn on USB Ethernet first.")
+
+
+def dhcp_rule(on):
+    command = f"flush chain inet {TABLE} leases"
+    if on:
+        command += (f"\nadd rule inet {TABLE} leases ip saddr {{ 0.0.0.0, 172.31.254.1 }} "
+                    "ip daddr { 255.255.255.255, 172.31.254.3, 172.31.254.2 } "
+                    "udp sport 68 udp dport 67 accept")
+    nft(command)
+
+
+def dhcp_toggle(on):
+    require_link()
+    if not on:
+        run(SYSTEMCTL, "--no-ask-password", "stop", DHCP)
+        dhcp_rule(False)
+        return
+    dhcp_rule(True)
+    try:
+        if (run(SYSTEMCTL, "--no-ask-password", "start", DHCP, allow=True).returncode
+                or not dhcp_active()):
+            raise Problem("Could not start DHCP for the USB cable.")
+    except (OSError, Problem, subprocess.SubprocessError):
+        dhcp_rule(False)
+        raise
+
+
+def installer_toggle(on):
+    require_link()
+    marker = RUN / "installer"
+    if on and not KEY.is_file():
+        raise Problem("No trusted cable signing key is configured.")
+    if on == marker.exists():
+        return
+    command = f"flush chain inet {TABLE} installs"
+    if on:
+        command += (f"\nadd rule inet {TABLE} installs ip saddr 172.31.254.1 "
+                    f"ip daddr 172.31.254.2 tcp sport {cable.PORT} ct state established accept")
+        put(marker, "1")
+        try:
+            nft(command)
+        except (OSError, Problem):
+            marker.unlink(missing_ok=True)
+            raise
+    else:
+        nft(command)
+        marker.unlink()
+
+
+def require_installer():
+    require_link()
+    if not (RUN / "installer").exists():
+        raise Problem("Turn on Cable Installer first.")
+    if read(NET / IFACE / "carrier") != "1":
+        raise Problem("Connect the USB Ethernet cable first.")
+
+
+def preview():
+    require_installer()
+    with tempfile.TemporaryDirectory(dir=RUN) as tmp:
+        folder = Path(tmp)
+        cable.retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
+        cable.retrieve("manifest.sig", folder / "manifest.sig", 64)
+        m = cable.verify(folder, KEY)
+        return {"package": m["package"], "version": m["version"],
+                "offer": hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()}
+
+
+def queue_install(offer):
+    require_installer()
+    if not isinstance(offer, str) or not re.fullmatch(r"[0-9a-f]{64}", offer):
+        raise Problem("Invalid offer. Preview the package again.")
+    stage = RUN / "install-ready"
+    unit = run(SYSTEMCTL, "show", "--property=ActiveState", "--value", INSTALL)
+    if stage.exists() or unit.stdout.strip() not in (b"inactive", b"failed"):
+        raise Problem("A cable install is already queued.")
+    with tempfile.TemporaryDirectory(dir=RUN) as tmp:
+        folder = Path(tmp)
+        cable.retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
+        cable.retrieve("manifest.sig", folder / "manifest.sig", 64)
+        m = cable.verify(folder, KEY)
+        if hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest() != offer:
+            raise Problem("The offer changed. Preview the package again.")
+        cable.retrieve("app.deb", folder / "app.deb", m["bytes"])
+        cable.inspect_deb(folder, m)
+        (RUN / "install-result").unlink(missing_ok=True)
+        folder.rename(stage)
+        try:
+            run(SYSTEMCTL, "--no-ask-password", "--no-block", "start", INSTALL)
+        except (OSError, Problem, subprocess.SubprocessError):
+            shutil.rmtree(stage)
+            raise
+
+
+def install_staged():
+    stage = RUN / "install-ready"
+    if not stage.is_dir():
+        return 1
+    result, rc = "Install failed. See the USB Tools installer journal.", 1
+    try:
+        m = cable.verify(stage, KEY)
+        deb = cable.inspect_deb(stage, m)
+        package, version = m["package"], m["version"]
+        current = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f=${Version}", package],
+                                 capture_output=True, text=True, env=ENV)
+        if current.returncode == 0 and subprocess.run(
+                ["/usr/bin/dpkg", "--compare-versions", version, "lt", current.stdout],
+                env=ENV).returncode == 0:
+            raise Problem("Newer version already installed.")
+        simulate = subprocess.run(["/usr/bin/apt-get", "--simulate", "--no-remove",
+                                   "install", str(deb)], capture_output=True, text=True,
+                                  timeout=20, env=ENV)
+        for line in simulate.stdout.splitlines():
+            if line.startswith(("Inst ", "Conf ", "Remv ", "Purg ")):
+                if line.split()[0] in ("Remv", "Purg") or line.split()[1].split(":")[0] != package:
+                    raise Problem("Install dependencies separately using Gh0st first.")
+        if simulate.returncode:
+            raise Problem("Install dependencies separately using Gh0st first.")
+        subprocess.run(["/usr/bin/dpkg", "--install", str(deb)], check=True,
+                       timeout=105, env={**ENV, "DEBIAN_FRONTEND": "noninteractive"})
+        installed = subprocess.run(["/usr/bin/dpkg-query", "-W",
+                                    "-f=${db:Status-Status}|${Version}", package],
+                                   capture_output=True, text=True, check=True, env=ENV)
+        if installed.stdout == f"installed|{version}":
+            result, rc = f"Installed {package} {version}.", 0
+    except (Problem, cable.Invalid) as e:
+        result = str(e)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(str(e), file=sys.stderr)
+    finally:
+        put(RUN / "install-result", result)
+        shutil.rmtree(stage)
+    return rc
+
+
 def stop():
     if (RUN / "gadget-owned").exists():
         run(SYSTEMCTL, "--no-ask-password", "stop", DHCP)
@@ -236,6 +387,7 @@ def stop():
             except FileNotFoundError:
                 pass
     (RUN / "gadget-owned").unlink(missing_ok=True)
+    (RUN / "installer").unlink(missing_ok=True)
     # Do not remove the guard while the gadget might still carry traffic.
     if (RUN / "firewall-owned").exists():
         if firewall_present():
@@ -257,9 +409,6 @@ def start():
     try:
         put(RUN / "gadget-owned", "1")
         build(controller()[0])
-        if (run(SYSTEMCTL, "--no-ask-password", "start", DHCP, allow=True).returncode
-                or not dhcp_active()):
-            raise Problem("Could not start DHCP for the USB cable.")
     except (OSError, Problem, IndexError, subprocess.SubprocessError):
         try:
             stop()
@@ -299,13 +448,16 @@ def link_phase(state, carrier):
 
 
 def status():
+    extras = {"install_result": ("Installing…" if (RUN / "install-ready").exists()
+                                  else read(RUN / "install-result")),
+              "installer": (RUN / "installer").exists(), "trusted": KEY.is_file()}
     udc = read(GADGET / "UDC")
     if not udc:
         hint = availability()
         stale = (RUN / "gadget-owned").exists() or (RUN / "firewall-owned").exists()
         return {"enabled": False, "can_toggle": stale or not bool(hint), "stale": stale,
                 "hint": "Turn off to clear stalled setup" if stale else hint,
-                "phase": "Needs cleanup" if stale else "Off", "peers": [], "host_ip": HOST_IP}
+                "phase": "Needs cleanup" if stale else "Off", "peers": [], "host_ip": HOST_IP, **extras}
     u = UDCS / udc
     dev = NET / IFACE
     state = read(u / "state")
@@ -321,7 +473,7 @@ def status():
     return {"enabled": True, "can_toggle": True, "phase": phase, "hint": "",
             "addresses": addresses, "speed": read(u / "current_speed"), "mac": read(dev/"address"),
             "host_ip": HOST_IP, "peers": peers(ask_ip("-4", "neigh", "show", "dev", IFACE)) if phase == "Connected" else [],
-            "firewall": firewall_present(), "dhcp": dhcp_active(), **count}
+            "firewall": firewall_present(), "dhcp": dhcp_active(), **count, **extras}
 
 
 def verified_user(conn):
@@ -363,15 +515,26 @@ def request(conn, user):
     action = obj.get("action")
     if action == "status" and set(obj) == {"action"}:
         return status()
-    if action in ("enable", "disable") and set(obj) == {"action", "password"}:
+    if action == "preview" and set(obj) == {"action"}:
+        return {"preview": preview()}
+    changes = {"enable": start, "disable": stop,
+               "dhcp-on": lambda: dhcp_toggle(True), "dhcp-off": lambda: dhcp_toggle(False),
+               "installer-on": lambda: installer_toggle(True), "installer-off": lambda: installer_toggle(False)}
+    if isinstance(action, str) and action in changes and set(obj) == {"action", "password"}:
         authenticate(user, obj["password"])
-        (start if action == "enable" else stop)()
+        changes[action]()
+        return status()
+    if action == "install" and set(obj) == {"action", "password", "offer"}:
+        authenticate(user, obj["password"])
+        queue_install(obj["offer"])
         return status()
     raise Problem("Invalid request.")
 
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:] == ["--install-staged"] and os.geteuid() == 0:
+        return install_staged()
     if sys.argv[1:] == ["--cleanup"] and os.geteuid() == 0:
         stop()
         return 0
@@ -380,7 +543,7 @@ def main():
     with socket.socket(fileno=os.dup(0)) as conn:
         try:
             reply = {"ok": True, "status": request(conn, verified_user(conn))}
-        except Problem as e:
+        except (Problem, cable.Invalid) as e:
             reply = {"ok": False, "error": str(e)}
         except (OSError, KeyError, ValueError, subprocess.SubprocessError):
             reply = {"ok": False, "error": "USB operation failed. Check the cable and switch."}

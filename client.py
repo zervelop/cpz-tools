@@ -7,7 +7,7 @@ import sys
 def main():
     data = sys.stdin.buffer.read(4096)
     with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(42)
+        sock.settimeout(55)
         try:
             sock.connect("/run/usbeth.sock")
             sock.sendall(data + b"\n")

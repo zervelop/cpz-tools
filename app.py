@@ -27,7 +27,7 @@ class UsbEth(g.Page):
         self.message = ""
 
     def title(self):
-        return {"status":"USB Ethernet", "peers":"USB peers", "guide":"Cable setup",
+        return {"status":"USB Tools", "peers":"USB peers", "guide":"Cable setup",
                 "details":"Link details"}[self.view]
 
     def icon(self):
@@ -95,6 +95,17 @@ class UsbEth(g.Page):
                             icon="power", disabled=disabled), self.toggle if can else None),
                 (g.Row.info("Link", s.get("phase", "Checking…"), note=s.get("hint", "")), None),
                 (g.Row.info("Cardputer IP", ", ".join(s.get("addresses", [])) or "—"), None),
+                (g.Row.link("DHCP server", value="On" if s.get("dhcp") else "Off",
+                            disabled="" if toggled else "Enable Ethernet first."),
+                 lambda cx: self.feature(cx, "dhcp", "DHCP server", s.get("dhcp"))),
+                (g.Row.link("Cable Installer", value="On" if s.get("installer") else "Off",
+                            disabled=("Enable Ethernet first." if not toggled else
+                                      "No trusted key" if not s.get("trusted") else "")),
+                 lambda cx: self.feature(cx, "installer", "Cable Installer", s.get("installer"))),
+                (g.Row.link("Check for offered app",
+                            disabled="" if s.get("installer") else "Enable Cable Installer first."),
+                 lambda cx: self.issue(cx, "preview")),
+                *(([(g.Row.info("Install", s["install_result"]), None)] if s.get("install_result") else [])),
                 (g.Row.link("USB peers", value=str(len(s.get("peers", []))), icon="network"),
                  lambda cx: self.goto(cx, "peers")),
                 (g.Row.link("Link details", icon="info"), lambda cx: self.goto(cx, "details")),
@@ -104,7 +115,8 @@ class UsbEth(g.Page):
         if self.view == "guide":
             ui.text("Eject any USB drive first.")
             ui.text("Set Slave; use right USB-C.")
-            ui.text("Host IPv4: Automatic (DHCP).")
+            ui.text("Enable DHCP for auto host IP.")
+            ui.text("Otherwise: 172.31.254.1/30.")
             ui.text("Cardputer: 172.31.254.2")
             ui.text("No gateway or DNS.")
             return
@@ -141,6 +153,34 @@ class UsbEth(g.Page):
         phrase = "Disconnect the USB network link?" if on else "Start the private USB cable link?"
         cx.ask(g.Dialog.confirm("USB Ethernet", phrase, yes="Continue"), agreed)
 
+    def feature(self, cx, name, label, on):
+        if not self.link.get("enabled") or (name == "installer" and not self.link.get("trusted")):
+            return
+        action = name + ("-off" if on else "-on")
+
+        def authorised(cx, answer):
+            if answer.yes:
+                self.issue(cx, action, password=answer.text)
+
+        def agreed(cx, answer):
+            if answer.yes:
+                cx.ask(g.Dialog.device_password(), authorised)
+
+        cx.ask(g.Dialog.confirm("USB Tools", ("Turn off " if on else "Turn on ") + label + "?",
+                                yes="Continue"), agreed)
+
+    def approve_offer(self, cx, offer):
+        def authorised(cx, answer):
+            if answer.yes:
+                self.issue(cx, "install", offer=offer["offer"], password=answer.text)
+
+        def agreed(cx, answer):
+            if answer.yes:
+                cx.ask(g.Dialog.device_password(), authorised)
+
+        caption = f"{offer['package']} {offer['version']}"
+        cx.ask(g.Dialog.confirm("Install signed app?", caption, yes="Install"), agreed)
+
     def issue(self, cx, op, **fields):
         if self.id:
             return
@@ -164,10 +204,14 @@ class UsbEth(g.Page):
             self.id = 0
             answer = self.answer or {}
             if answer.get("ok") and event.code == 0:
-                self.link = answer["status"]
+                result = answer["status"]
                 self.message = ""
-                if self.action != "status":
-                    cx.toast(self.link["phase"])
+                if self.action == "preview":
+                    self.approve_offer(cx, result["preview"])
+                else:
+                    self.link = result
+                    if self.action == "install":
+                        cx.toast(self.link.get("install_result") or "Install queued.")
             elif self.action == "status" and not self.link:
                 self.message = answer.get("error", "USB status unavailable.")
             else:
@@ -176,4 +220,4 @@ class UsbEth(g.Page):
 
 
 if __name__ == "__main__":
-    raise SystemExit(g.run(UsbEth(), app_id="usbeth"))
+    raise SystemExit(g.run(UsbEth(), app_id="usbtools"))

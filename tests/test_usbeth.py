@@ -78,19 +78,32 @@ class UsbEth(unittest.TestCase):
                     u.start()
                     fw.assert_called_once()
                     build.assert_called_once_with("fixture.usb")
-                    self.assertEqual([c.args for c in cmd.call_args_list], [
-                        (u.SYSTEMCTL, "--no-ask-password", "start", u.DHCP),
-                        (u.SYSTEMCTL, "--quiet", "is-active", u.DHCP)])
+                    # Ethernet alone does not start any extra service.
+                    cmd.assert_not_called()
                     u.stop()
                     self.assertEqual(cmd.call_args.args,
                                      (u.SYSTEMCTL, "--no-ask-password", "stop", u.DHCP))
 
-                    cmd.side_effect = [SimpleNamespace(returncode=1), SimpleNamespace(returncode=0)]
-                    with self.assertRaisesRegex(u.Problem, "Could not start DHCP"):
-                        u.start()
-                    self.assertFalse((t / "gadget-owned").exists())
-                    self.assertEqual(cmd.call_args.args,
-                                     (u.SYSTEMCTL, "--no-ask-password", "stop", u.DHCP))
+    def test_dhcp_uses_its_own_toggle_and_rolls_back_failed_start(self):
+        with (patch.object(u, "require_link"), patch.object(u, "dhcp_rule") as rules,
+              patch.object(u, "run", return_value=SimpleNamespace(returncode=1))):
+            with self.assertRaisesRegex(u.Problem, "Could not start DHCP"):
+                u.dhcp_toggle(True)
+            self.assertEqual([c.args for c in rules.call_args_list], [(True,), (False,)])
+
+    def test_approval_is_required_for_cable_install(self):
+        with (patch.object(u, "authenticate") as auth, patch.object(u, "queue_install") as queue,
+              patch.object(u, "status", return_value={})):
+            with self.assertRaises(u.Problem):
+                self.request({"action": "install", "offer": "0" * 64})
+            auth.assert_not_called()
+            auth.side_effect = u.Problem("wrong password")
+            with self.assertRaises(u.Problem):
+                self.request({"action": "install", "password": "wrong", "offer": "0" * 64})
+            queue.assert_not_called()
+            auth.side_effect = None
+            self.request({"action": "install", "password": "fixture", "offer": "0" * 64})
+            queue.assert_called_once_with("0" * 64)
 
     def test_status_tracks_live_switch_without_rebinding(self):
         with tempfile.TemporaryDirectory() as tmp:

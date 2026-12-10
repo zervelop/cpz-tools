@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=USB Tools
+Comment=USB Ethernet, DHCP and signed cable installs
+Exec=/usr/share/APPLaunch/bin/usbtools
+Icon=/usr/share/APPLaunch/share/images/usbtools.png
+X-Gh0st-SDK=1
+X-Gh0st-Screen=any
+X-Gh0st-Permissions=

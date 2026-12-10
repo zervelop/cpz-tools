@@ -36,6 +36,7 @@ u=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(u)
 u.RUN=Path(sys.argv[1])
 u.create_firewall()
+u.dhcp_rule(True)
 assert u.firewall_present()
 PY
 # Drop the temporary static address before obtaining a real lease.

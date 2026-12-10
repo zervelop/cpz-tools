@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Serve exactly one explicitly selected and signed Debian package over USB."""
+import argparse
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import socket
+import subprocess
+import tempfile
+import time
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("deb", type=Path)
+    parser.add_argument("--interface", required=True)
+    parser.add_argument("--key", required=True, type=Path)
+    parser.add_argument("--package", required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--architecture", choices=("arm64", "all"), default="arm64")
+    args = parser.parse_args()
+    if (not re.fullmatch(r"[a-z0-9][a-z0-9+.-]{1,79}", args.package)
+            or args.package in ("usbeth", "usbtools")
+            or not re.fullmatch(r"[0-9][A-Za-z0-9.+:~\-]{0,63}", args.version)
+            or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,15}", args.interface)):
+        parser.error("Invalid app metadata or interface, or attempt to offer USB Tools itself.")
+    with args.deb.open("rb") as stream:
+        package = stream.read(32 * 1024 * 1024 + 1)
+    if not 0 < len(package) <= 32 * 1024 * 1024 or not package.startswith(b"!<arch>\n"):
+        parser.error("Expected a Debian package no larger than 32 MiB.")
+    manifest = json.dumps({"package": args.package, "version": args.version,
+                           "architecture": args.architecture, "bytes": len(package),
+                           "sha256": hashlib.sha256(package).hexdigest(), "expires": int(time.time()) + 3600},
+                          sort_keys=True).encode()
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "manifest.json"
+        path.write_bytes(manifest)
+        signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin",
+                                    "-inkey", str(args.key), "-in", str(path)],
+                                   check=True, stdout=subprocess.PIPE).stdout
+    if len(signature) != 64:
+        parser.error("Use an Ed25519 signing key.")
+    files = {"/manifest.json": manifest, "/manifest.sig": signature, "/app.deb": package}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            blob = files.get(self.path)
+            if self.client_address[0] != "172.31.254.2" or blob is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(blob)))
+            self.end_headers()
+            self.wfile.write(blob)
+
+    class CableServer(ThreadingHTTPServer):
+        def server_bind(self):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE,
+                                   args.interface.encode() + b"\0")
+            super().server_bind()
+
+        def get_request(self):
+            sock, peer = super().get_request()
+            sock.settimeout(5)
+            return sock, peer
+
+    with CableServer(("172.31.254.1", 8765), Handler) as server:
+        print(f"Offering {args.package} {args.version} via {args.interface}. Ctrl-C stops the offer.",
+              flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

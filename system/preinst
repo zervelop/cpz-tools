@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = upgrade ] && [ -d /run/systemd/system ]; then
+    # Reset the old network configuration before replacing its controller.
+    systemctl stop usbeth.socket 'usbeth@*.service'
+    systemctl start usbeth-cleanup.service
+fi

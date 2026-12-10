@@ -1,0 +1,14 @@
+[Unit]
+Description=Install the verified and locally approved USB Tools offer
+ConditionPathExists=/run/usbeth/install-ready/app.deb
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/lib/usbeth/usbeth.py --install-staged
+RuntimeDirectory=usbeth
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+TimeoutStartSec=150s
