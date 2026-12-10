@@ -3,7 +3,7 @@ import re
 import socket
 from pathlib import Path
 
-from cable import DirectEthernetHTTP as transport, Invalid
+from cable import DirectEthernetHTTP as transport, Invalid, NotOffered
 
 CONFIG = Path("/etc/usbtools/direct-ethernet.json")
 RELAY = Path("/run/usbeth-wired/relay.sock")
@@ -61,6 +61,8 @@ def retrieve(name, path, limit):
             sock.sendall(name.encode("ascii") + b"\n")
             with sock.makefile("rb") as data:
                 header = data.readline(16)
+                if header == b"missing\n" and name == "signer.der":
+                    raise NotOffered("The host did not supply a key.")
                 if header in (b"", b"unavailable\n"):
                     raise Invalid("Could not read an offer from the Ethernet host.")
                 if not re.fullmatch(rb"[0-9]{1,9}\n", header) or not 0 < int(header) <= limit:

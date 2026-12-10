@@ -19,6 +19,10 @@ class Invalid(RuntimeError):
     pass
 
 
+class NotOffered(Invalid):
+    pass
+
+
 class CableHTTP(http.client.HTTPConnection):
     iface = b"usbeth0\0"
     device_ip = "172.31.254.2"
@@ -45,6 +49,8 @@ def retrieve(name, path, limit, transport=CableHTTP):
     try:
         conn.request("GET", "/" + name, headers={"Connection": "close"})
         with conn.getresponse() as response:
+            if response.status == 404 and name == "signer.der":
+                raise NotOffered("The host did not supply a key.")
             length = response.getheader("Content-Length", "")
             if (response.status != 200 or not re.fullmatch(r"[0-9]{1,9}", length)
                     or not 0 < int(length) <= limit or response.getheader("Transfer-Encoding")):
@@ -72,15 +78,19 @@ def verify(folder, key):
     raw = manifest.read_bytes()
     if len(raw) > MAX_MANIFEST or signature.stat().st_size != 64:
         raise Invalid("Invalid cable manifest.")
+    key_format = ["-keyform", "DER"] if key.suffix == ".der" else []
     p = subprocess.run([OPENSSL, "pkeyutl", "-verify", "-pubin", "-inkey", str(key),
-                        "-rawin", "-in", str(manifest), "-sigfile", str(signature)],
+                        *key_format, "-rawin", "-in", str(manifest), "-sigfile", str(signature)],
                        capture_output=True, timeout=5, check=False)
     if p.returncode:
         raise Invalid("Cable package signature is not trusted.")
     try:
         m = json.loads(raw)
         required = {"package", "version", "architecture", "bytes", "sha256", "expires"}
-        if not isinstance(m, dict) or set(m) not in (required, required | {"purpose"}):
+        if not isinstance(m, dict) or not required <= set(m) <= required | {"purpose", "computer"}:
+            raise ValueError
+        if "computer" in m and (not isinstance(m["computer"], str) or
+                                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}", m["computer"])):
             raise ValueError
         if m["package"] == SELF_PACKAGE:
             if m.get("purpose") != SELF_PURPOSE or m["architecture"] != "arm64":

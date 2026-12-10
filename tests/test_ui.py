@@ -26,7 +26,7 @@ class Views(unittest.TestCase):
             self.page.link = status
             items = self.page.rows()
             self.assertEqual([row._label for row, _ in items],
-                             ["Ethernet", "Install via USB", "Install via Ethernet"])
+                             ["Ethernet", "Install via USB", "Install via Ethernet", "Approved computers"])
             self.assertEqual(items[0][0]._value, status.get("phase", "Checking…"))
             self.assertTrue(items[0][1])
 
@@ -125,6 +125,43 @@ class Views(unittest.TestCase):
             self.page.back(cx)
             issue.assert_called_once_with(cx, "wired-cancel")
         self.assertEqual(self.page.view, "status")
+
+    def test_unknown_signer_is_deny_first_and_never_installs(self):
+        self.page.view, self.page.wired = "installer", True
+        offer = {"package": "fixture", "version": "1", "offer": "a" * 64, "key": "b" * 64,
+                 "computer": "Pi4", "approved": False}
+        cx = Mock(in_front=True)
+        with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
+            self.page.approve_offer(cx, offer)
+            self.assertEqual(self.page.view, "trust")
+            self.assertEqual([row._label for row, _ in self.page.rows()], ["Deny", "Allow once", "Always allow"])
+            self.page.rows()[0][1](cx)
+            self.page.approve_offer(cx, offer)
+            self.assertEqual(self.page.view, "installer")
+            issue.assert_not_called()
+            cx.ask.assert_not_called()
+            self.page.denied_keys.clear()
+            self.page.approve_offer(cx, offer)
+            self.page.rows()[1][1](cx)
+            issue.assert_not_called()
+            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
+            issue.assert_called_once_with(cx, "wired-trust-once", offer="a" * 64, password="fixture")
+
+    def test_approved_key_management_shows_fingerprint_and_forget(self):
+        entry = {"name": "Pi4", "key": "a" * 64}
+        self.page.view = "keys"
+        self.page.computers = [entry]
+        rows = self.page.rows()
+        self.assertEqual(rows[0][0]._label, "Pi4")
+        cx = Mock()
+        with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
+            rows[0][1](cx)
+            self.assertEqual(self.page.focus_key, entry)
+            self.page.rows()[0][1](cx)
+            cx.ask.call_args.args[1](cx, Mock(yes=True))
+            issue.assert_not_called()
+            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
+            issue.assert_called_once_with(cx, "forget-key", key=entry["key"], password="fixture")
 
     def test_diagnostics_are_on_the_connection_page(self):
         self.page.view = "details"

@@ -20,6 +20,7 @@ import tempfile
 # -I omits the script directory; only load our installed companion module.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cable
+import keys
 import wired
 
 CONFIG = Path("/sys/kernel/config/usb_gadget")
@@ -281,8 +282,6 @@ def dhcp_preference(on):
 def installer_toggle(on):
     require_link()
     marker = RUN / "installer"
-    if on and not KEY.is_file():
-        raise Problem("No trusted cable signing key is configured.")
     if on == marker.exists():
         return
     command = f"flush chain inet {TABLE} installs"
@@ -301,8 +300,7 @@ def installer_toggle(on):
 
 
 def prepare_installer():
-    if not KEY.is_file():
-        raise Problem("No trusted cable signing key is configured.")
+    keys.clear_once(RUN, False)
     started = not read(GADGET / "UDC")
     if started:
         start()
@@ -315,6 +313,7 @@ def prepare_installer():
 
 
 def cancel_installer():
+    keys.clear_once(RUN, False)
     # A verified local admin can close the temporary network permission.
     # Leave Ethernet (and its DHCP preference) unchanged.
     if read(GADGET / "UDC") and (RUN / "installer").exists():
@@ -330,8 +329,7 @@ def require_installer():
 
 
 def prepare_wired():
-    if not KEY.is_file():
-        raise Problem("No trusted cable signing key is configured.")
+    keys.clear_once(RUN, True)
     if not wired.CONFIG.is_file():
         raise Problem("The Ethernet port and host must be paired first.")
     if read(GADGET / "UDC"):
@@ -342,6 +340,7 @@ def prepare_wired():
 
 
 def stop_wired():
+    keys.clear_once(RUN, True)
     p = run(SYSTEMCTL, "--no-ask-password", "stop", wired.SERVICE, allow=True)
     if p.returncode:
         raise Problem("Could not stop the Ethernet session.")
@@ -356,21 +355,41 @@ def transport_for(use_wired):
     return cable.retrieve
 
 
+def approvals():
+    return keys.Approvals(STATE, RUN, KEY)
+
+
 def preview(use_wired=False):
     retrieve = transport_for(use_wired)
     with tempfile.TemporaryDirectory(dir=RUN) as tmp:
-        folder = Path(tmp)
-        retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
-        retrieve("manifest.sig", folder / "manifest.sig", 64)
-        m = cable.verify(folder, KEY)
+        m, fingerprint, label, token = keys.read_offer(Path(tmp), retrieve, KEY)
+        book = approvals()
+        known = book.approved()
+        allowed = fingerprint in known or book.allowed_once(token, use_wired)
         check_installed_version(m)
         return {"package": m["package"], "version": m["version"],
-                "self_update": cable.is_self_update(m), "offer": cable.offer_id(folder)}
+                "self_update": cable.is_self_update(m), "offer": token,
+                "key": fingerprint, "computer": known.get(fingerprint, label),
+                "approved": allowed}
+
+
+def approve_signer(offer, use_wired, remember):
+    retrieve = transport_for(use_wired)
+    with tempfile.TemporaryDirectory(dir=RUN) as tmp:
+        m, fingerprint, label, token = keys.read_offer(Path(tmp), retrieve, KEY)
+        if token != offer:
+            raise Problem("The offer or signing key changed. Check the fingerprint again.")
+        check_installed_version(m)
+        book = approvals()
+        if remember:
+            book.remember(fingerprint, label)
+        else:
+            book.grant_once(token, use_wired, m["expires"])
 
 
 def queue_install(offer, use_wired=False):
     retrieve = transport_for(use_wired)
-    if not isinstance(offer, str) or not re.fullmatch(r"[0-9a-f]{64}", offer):
+    if not isinstance(offer, str) or not keys.KEY_ID.fullmatch(offer):
         raise Problem("Invalid offer. Preview the package again.")
     stage = RUN / "install-ready"
     unit = run(SYSTEMCTL, "show", "--property=ActiveState", "--value", INSTALL)
@@ -378,15 +397,19 @@ def queue_install(offer, use_wired=False):
         raise Problem("A cable install is already queued.")
     with tempfile.TemporaryDirectory(dir=RUN) as tmp:
         folder = Path(tmp)
-        retrieve("manifest.json", folder / "manifest.json", cable.MAX_MANIFEST)
-        retrieve("manifest.sig", folder / "manifest.sig", 64)
-        m = cable.verify(folder, KEY)
-        if cable.offer_id(folder) != offer:
+        m, fingerprint, _, token = keys.read_offer(folder, retrieve, KEY)
+        if token != offer:
             raise Problem("The offer changed. Preview the package again.")
+        book = approvals()
+        once = fingerprint not in book.approved()
+        if once and not book.allowed_once(token, use_wired):
+            raise Problem("Approve this computer's key before installing.")
         check_installed_version(m)
         retrieve("app.deb", folder / "app.deb", m["bytes"])
         cable.inspect_deb(folder, m)
-        put(folder / "approved-offer", offer)
+        if once:
+            book.clear(use_wired)
+        put(folder / "approved-offer", token)
         (RUN / "install-result").unlink(missing_ok=True)
         folder.rename(stage)
         try:
@@ -418,8 +441,8 @@ def install_staged():
         return 1
     result, rc = "Install failed. See the zervelop tools installer journal.", 1
     try:
-        m = cable.verify(stage, KEY)
-        if read(stage / "approved-offer") != cable.offer_id(stage):
+        m = cable.verify(stage, stage / "signer.der")
+        if read(stage / "approved-offer") != keys.token_for(stage):
             raise Problem("The staged package no longer matches the approved offer.")
         deb = cable.inspect_deb(stage, m)
         package, version = m["package"], m["version"]
@@ -452,6 +475,7 @@ def install_staged():
 
 
 def stop():
+    keys.clear_once(RUN, False)
     if (RUN / "gadget-owned").exists():
         run(SYSTEMCTL, "--no-ask-password", "stop", DHCP)
     if GADGET.exists():
@@ -543,7 +567,7 @@ def status():
     extras = {"wired": {"paired": wired.CONFIG.is_file(), "phase": wired_phase,
                          "installer": wired_phase != "Off"},"install_result": ("Installing…" if (RUN / "install-ready").exists()
                                   else read(RUN / "install-result")),
-              "installer": (RUN / "installer").exists(), "trusted": KEY.is_file(),
+              "installer": (RUN / "installer").exists(),
               "dhcp_wanted": dhcp_wanted()}
     udc = read(GADGET / "UDC")
     if not udc:
@@ -607,6 +631,16 @@ def request(conn, user):
     if not isinstance(obj, dict):
         raise Problem("Invalid request.")
     action = obj.get("action")
+    if action == "keys" and set(obj) == {"action"}:
+        return {"keys": approvals().entries()}
+    if action == "forget-key" and set(obj) == {"action", "key", "password"}:
+        authenticate(user, obj["password"])
+        approvals().forget(obj["key"])
+        return {"keys": approvals().entries()}
+    if action in ("trust-once", "trust-always", "wired-trust-once", "wired-trust-always") and set(obj) == {"action", "offer", "password"}:
+        authenticate(user, obj["password"])
+        approve_signer(obj["offer"], action.startswith("wired-"), action.endswith("-always"))
+        return status()
     if action == "status" and set(obj) == {"action"}:
         return status()
     if action in ("preview", "wired-preview") and set(obj) == {"action"}:

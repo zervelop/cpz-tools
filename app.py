@@ -29,11 +29,16 @@ class UsbEth(g.Page):
         self.setup_asked = False
         self.dialog_open = False
         self.seen_offers = set()
+        self.denied_keys = set()
+        self.trust_offer = None
+        self.computers = []
+        self.focus_key = None
         self.close_pending = ""
 
     def title(self):
         return {"status": "zervelop tools", "installer": self.install_title(),
-                "ethernet": "Ethernet", "details": "Connection details"}[self.view]
+                "ethernet": "Ethernet", "details": "Connection details",
+                "trust": "Allow this computer?", "keys": "Approved computers", "key": "Signing key"}[self.view]
 
     def install_title(self):
         return "Install via Ethernet" if self.wired else "Install via USB"
@@ -78,7 +83,7 @@ class UsbEth(g.Page):
         self.goto(cx, "details")
 
     def refresh(self, cx):
-        if not self.dialog_open:
+        if not self.dialog_open and self.view in ("status", "details", "ethernet", "installer"):
             self.issue(cx, "status")
 
     def goto(self, cx, view):
@@ -86,7 +91,72 @@ class UsbEth(g.Page):
         self.list = g.List(stopping=True)
         cx.redraw()
 
+    @staticmethod
+    def fingerprint(key):
+        return " ".join(key[i:i+8] for i in range(0, len(key), 8))
+
+    def show_keys(self, cx):
+        self.message = ""
+        self.goto(cx, "keys")
+        self.issue(cx, "keys")
+
+    def show_key(self, cx, entry):
+        self.focus_key = entry
+        self.goto(cx, "key")
+
+    def decide_trust(self, cx, choice):
+        offer = self.trust_offer
+        self.trust_offer = None
+        if not offer:
+            return
+        self.goto(cx, "installer")
+        if choice == "deny":
+            self.denied_keys.add(offer["key"])
+            self.message = "Computer denied. No app installed."
+            return
+        self.dialog_open = True
+
+        def authorised(cx, answer):
+            self.dialog_open = False
+            if answer.yes and self.view == "installer":
+                action = "trust-" + choice
+                self.issue(cx, self.install_action(action, "wired-" + action),
+                           offer=offer["offer"], password=answer.text)
+            else:
+                self.denied_keys.add(offer["key"])
+
+        cx.ask(g.Dialog.device_password(), authorised)
+
+    def forget_key(self, cx):
+        entry = self.focus_key
+
+        def authorised(cx, answer):
+            self.dialog_open = False
+            if answer.yes and self.view == "key":
+                self.issue(cx, "forget-key", key=entry["key"], password=answer.text)
+
+        def agreed(cx, answer):
+            if answer.yes:
+                cx.ask(g.Dialog.device_password(), authorised)
+            else:
+                self.dialog_open = False
+
+        self.dialog_open = True
+        cx.ask(g.Dialog.confirm("Forget this key?", "Future offers from this computer will ask again.",
+                                yes="Forget", danger=True), agreed)
+
     def rows(self):
+        if self.view == "trust":
+            return [
+                (g.Row.link("Deny", icon="close"), lambda cx: self.decide_trust(cx, "deny")),
+                (g.Row.link("Allow once", icon="check"), lambda cx: self.decide_trust(cx, "once")),
+                (g.Row.link("Always allow", icon="key"), lambda cx: self.decide_trust(cx, "always")),
+            ]
+        if self.view == "keys":
+            return [(g.Row.link(e["name"], value=e["key"][:8]),
+                     lambda cx, entry=e: self.show_key(cx, entry)) for e in self.computers]
+        if self.view == "key":
+            return [(g.Row.link("Forget key", icon="close"), self.forget_key)]
         s = self.link
         ethernet = s.get("enabled", False)
         ready = s.get("can_toggle", False)
@@ -127,12 +197,28 @@ class UsbEth(g.Page):
             (g.Row.link("Install via USB", icon="download"), self.open_installer),
             (g.Row.link("Install via Ethernet", icon="download"),
              lambda cx: self.open_installer(cx, wired=True)),
+            (g.Row.link("Approved computers", icon="key"), self.show_keys),
         ]
 
     def draw(self, ui):
         if self.view == "installer":
             self.draw_installer(ui)
             return
+        if self.view == "trust" and self.trust_offer:
+            offer = self.trust_offer
+            ui.heading(offer["computer"])
+            ui.text("Match the sender’s SHA-256:")
+            fingerprint = self.fingerprint(offer["key"])
+            # Explicit short lines keep the fingerprint usable on 320 px.
+            ui.text(fingerprint[:35])
+            ui.text(fingerprint[36:])
+        elif self.view == "key" and self.focus_key:
+            ui.heading(self.focus_key["name"])
+            fingerprint = self.fingerprint(self.focus_key["key"])
+            ui.text(fingerprint[:35])
+            ui.text(fingerprint[36:])
+        elif self.view == "keys" and not self.computers and not self.id:
+            ui.text("No approved computers.")
         if self.message:
             ui.text(self.message)
         ui.list(self.list, [row for row, _ in self.rows()])
@@ -148,9 +234,6 @@ class UsbEth(g.Page):
             ui.text("The link may disconnect during a zervelop tools update.")
         elif not self.link:
             ui.heading("Checking zervelop tools")
-        elif not self.link.get("trusted"):
-            ui.heading("Trusted key needed")
-            ui.text("Set up the host signing key before installing.")
         elif self.wired and not status.get("paired"):
             ui.heading("Pair the Ethernet port")
             ui.text("One-time setup is needed before the first Ethernet install.")
@@ -174,6 +257,7 @@ class UsbEth(g.Page):
         self.wired = wired
         self.setup_asked = False
         self.seen_offers.clear()
+        self.denied_keys.clear()
         self.message = ""
         self.goto(cx, "installer")
         self.refresh(cx)
@@ -182,7 +266,7 @@ class UsbEth(g.Page):
         if self.view != "installer" or self.dialog_open or not cx.in_front:
             return
         status = self.install_status()
-        if not self.link.get("trusted") or self.link.get("install_result") == "Installing…":
+        if not self.link or self.link.get("install_result") == "Installing…":
             return
         if self.wired and not status.get("paired"):
             return
@@ -227,6 +311,12 @@ class UsbEth(g.Page):
                 choices[selected.index][1](cx)
 
     def back(self, cx):
+        if self.view == "trust":
+            self.decide_trust(cx, "deny")
+            return False
+        if self.view == "key":
+            self.goto(cx, "keys")
+            return False
         if self.view == "installer":
             if (self.install_status().get("installer") or
                     (self.id and self.action in ("installer-prepare", "wired-prepare"))):
@@ -258,8 +348,6 @@ class UsbEth(g.Page):
         cx.ask(g.Dialog.confirm("USB Ethernet", phrase, yes="Continue"), agreed)
 
     def feature(self, cx, name, label, on):
-        if name == "installer" and (not self.link.get("enabled") or not self.link.get("trusted")):
-            return
         action = name + ("-off" if on else "-on")
 
         def authorised(cx, answer):
@@ -276,6 +364,12 @@ class UsbEth(g.Page):
     def approve_offer(self, cx, offer):
         if (self.view != "installer" or not cx.in_front or self.dialog_open
                 or offer["offer"] in self.seen_offers):
+            return
+        if offer.get("approved") is False:
+            if offer["key"] not in self.denied_keys:
+                self.trust_offer = offer
+                self.message = ""
+                self.goto(cx, "trust")
             return
         self.seen_offers.add(offer["offer"])
         self.dialog_open = True
@@ -327,6 +421,11 @@ class UsbEth(g.Page):
                 result = answer["status"]
                 if action in ("preview", "wired-preview"):
                     self.approve_offer(cx, result["preview"])
+                elif action in ("keys", "forget-key"):
+                    self.computers = result["keys"]
+                    self.message = ""
+                    if action == "forget-key" and self.view == "key":
+                        self.goto(cx, "keys")
                 else:
                     self.link = result
                     if action != "status":
@@ -345,7 +444,7 @@ class UsbEth(g.Page):
             if self.close_pending:
                 op, self.close_pending = self.close_pending, ""
                 self.issue(cx, op)
-            elif ok and action in ("status", "installer-prepare", "wired-prepare"):
+            elif ok and (action in ("status", "installer-prepare", "wired-prepare") or "trust-" in action):
                 self.advance_installer(cx)
             cx.redraw()
 

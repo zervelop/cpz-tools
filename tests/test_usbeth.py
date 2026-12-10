@@ -148,13 +148,31 @@ class UsbEth(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with (patch.object(u, "RUN", Path(tmp)), patch.object(u, "require_installer"),
                   patch.object(u, "run", return_value=SimpleNamespace(stdout=b"inactive")),
-                  patch.object(u.cable, "verify"), patch.object(u.cable, "offer_id", return_value="1" * 64),
+                  patch.object(u.keys, "read_offer", return_value=({}, "a" * 64, "peer", "1" * 64)),
                   patch.object(u.cable, "retrieve") as retrieve):
                 with self.assertRaisesRegex(u.Problem, "offer changed"):
                     u.queue_install("0" * 64)
-                self.assertEqual([call.args[0] for call in retrieve.call_args_list],
-                                 ["manifest.json", "manifest.sig"])
+                retrieve.assert_not_called()
                 self.assertFalse((Path(tmp) / "install-ready").exists())
+
+    def test_trust_and_revoke_require_password_and_accept_no_supplied_key_file(self):
+        with (patch.object(u, "authenticate") as auth, patch.object(u, "approve_signer") as approve,
+              patch.object(u, "approvals") as store, patch.object(u, "status", return_value={})):
+            with self.assertRaises(u.Problem):
+                self.request({"action": "trust-once", "offer": "fixture"})
+            with self.assertRaises(u.Problem):
+                self.request({"action": "trust-once", "offer": "fixture", "password": "pw", "path": "/tmp/key"})
+            auth.assert_not_called()
+            auth.side_effect = u.Problem("wrong password")
+            with self.assertRaises(u.Problem):
+                self.request({"action": "forget-key", "password": "wrong", "key": "ab"})
+            store.assert_not_called()
+            approve.assert_not_called()
+            auth.side_effect = None
+            self.request({"action": "wired-trust-once", "offer": "fixture", "password": "pw"})
+            approve.assert_called_once_with("fixture", True, False)
+            self.request({"action": "forget-key", "key": "ab", "password": "pw"})
+            store.return_value.forget.assert_called_once_with("ab")
 
     def test_status_tracks_live_switch_without_rebinding(self):
         with tempfile.TemporaryDirectory() as tmp:

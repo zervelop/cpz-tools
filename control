@@ -1,5 +1,5 @@
 Package: usbeth
-Version: 0.6.1
+Version: 0.7.0
 Section: net
 Priority: optional
 Architecture: arm64

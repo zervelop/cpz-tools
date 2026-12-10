@@ -38,8 +38,8 @@ sys.path.insert(0, "system")
 import usbeth as u
 
 root = Path(sys.argv[1])
-u.RUN = root
-u.KEY = root / "trusted.pem"
+u.RUN = u.STATE = root
+u.KEY = root / "missing.pem"
 u.create_firewall()
 folder = root / "received"
 folder.mkdir()
@@ -53,7 +53,7 @@ with patch.object(u, "require_link"):
     u.installer_toggle(True)
     u.cable.retrieve("manifest.json", folder / "manifest.json", u.cable.MAX_MANIFEST)
     u.cable.retrieve("manifest.sig", folder / "manifest.sig", 64)
-    m = u.cable.verify(folder, u.KEY)
+    m = u.cable.verify(folder, root / "trusted.pem")
     assert (m["package"], m["version"]) == ("cable-fixture", "1.0")
     u.cable.retrieve("app.deb", folder / "app.deb", m["bytes"])
     assert (folder / "app.deb").read_bytes() == (root / "fixture.deb").read_bytes()
@@ -70,7 +70,70 @@ with patch.object(u, "require_link"):
         assert "checksum" in str(error)
     else:
         raise AssertionError("Tampered package accepted")
+    from types import SimpleNamespace
+    with (patch.object(u, "require_installer"), patch.object(u, "check_installed_version"),
+          patch.object(u, "run", return_value=SimpleNamespace(stdout=b"inactive")),
+          patch.object(u.cable, "inspect_deb"), patch.object(u.cable, "retrieve", wraps=u.cable.retrieve) as get):
+        offer = u.preview()
+        assert offer["approved"] is False
+        assert u.approvals().entries() == []
+        try:
+            u.queue_install(offer["offer"])
+        except u.Problem as error:
+            assert "Approve" in str(error)
+        else:
+            raise AssertionError("An unknown key queued a package")
+        assert "app.deb" not in [call.args[0] for call in get.call_args_list]
+        u.approve_signer(offer["offer"], False, False)
+        assert u.preview()["approved"]
+        # A different valid signer on the identical manifest has a new
+        # approval token and cannot reuse the original grant.
+        from subprocess import check_output
+        public = check_output(["openssl", "pkey", "-in", str(root / "other"),
+                               "-pubout", "-outform", "DER"])
+        other_sig = check_output(["openssl", "pkeyutl", "-sign", "-rawin",
+                                 "-inkey", str(root / "other"),
+                                 "-in", str(folder / "manifest.json")])
+        def swapped(name, dest, limit):
+            replacements = {"signer.der": public, "manifest.sig": other_sig}
+            dest.write_bytes(replacements.get(name, (folder / "manifest.json").read_bytes()))
+        with patch.object(u, "transport_for", return_value=swapped):
+            second = u.preview()
+            assert second["offer"] != offer["offer"] and not second["approved"]
+            try:
+                u.queue_install(offer["offer"])
+            except u.Problem as error:
+                assert "offer changed" in str(error)
+            else:
+                raise AssertionError("A new signer reused an old grant")
+        assert not u.approvals().allowed_once(offer["offer"], True)
+        assert u.approvals().entries() == []
+        u.queue_install(offer["offer"])
+        staged = root / "install-ready"
+        assert u.keys.token_for(staged) == offer["offer"]
+        assert u.cable.verify(staged, staged / "signer.der")["package"] == "cable-fixture"
+        assert not u.preview()["approved"]
+        u.approve_signer(offer["offer"], False, True)
+        assert u.approvals().entries()[0]["key"] == offer["key"]
+        assert u.preview()["approved"]
+        u.approvals().forget(offer["key"])
+        assert u.approvals().entries() == []
+        assert not u.preview()["approved"]
+        # Preserve existing legacy pin until explicitly forgotten, then
+        # never silently trust it again even if the file remains in /etc.
+        u.KEY = root / "trusted.pem"
+        assert u.preview()["approved"]
+        def older_sender(name, dest, limit):
+            if name == "signer.der":
+                raise u.cable.NotOffered("Older sender")
+            dest.write_bytes((folder / name).read_bytes())
+        with patch.object(u, "transport_for", return_value=older_sender):
+            assert u.preview()["approved"]
+            u.approvals().forget(offer["key"])
+            assert not u.preview()["approved"]
     u.installer_toggle(False)
     assert not (root / "installer").exists()
 print("PASS: fixed host sender, real cable download, off-by-default firewall, wrong key and corrupt package rejection")
 PY
+
+echo "PASS: unknown key gate, transport-bound once grant, persistent trust, and legacy pin revocation"

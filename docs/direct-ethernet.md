@@ -3,8 +3,8 @@
 This uses the Cardputer Zero's built-in RJ45 in **Host** mode, not USB-C
 gadget Ethernet in Slave mode. Use a cable directly between the Cardputer
 and the development computer. Don't attach an installer session to a LAN
-or switch. The app still uses its existing pinned signing key and asks for
-approval and the device password for every install.
+or switch. The app asks to approve unknown signing keys and still requires separate approval
+and the device password for every install.
 
 ## One-time provisioning (administrator)
 
@@ -21,7 +21,7 @@ There is no automatic selection of an arbitrary Ethernet or Wi-Fi device.
    development host, not its Wi-Fi address. Do not substitute the example
    values below.
 2. Provision `/etc/usbtools/direct-ethernet.json`, root-owned and mode
-   `0600`. The trusted signing key stays at `/etc/usbtools/trusted.pem`.
+   `0600`. Ethernet pairing is separate from the app’s signing-key approvals.
 
    ```json
    {

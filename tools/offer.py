@@ -17,6 +17,7 @@ def main():
     parser.add_argument("deb", type=Path)
     parser.add_argument("--interface", required=True)
     parser.add_argument("--transport", choices=("usb", "wired"), default="usb")
+    parser.add_argument("--computer", help="Short label shown with this signing key")
     parser.add_argument("--key", required=True, type=Path)
     parser.add_argument("--package", required=True)
     parser.add_argument("--version", required=True)
@@ -38,6 +39,13 @@ def main():
     metadata = {"package": args.package, "version": args.version,
                 "architecture": args.architecture, "bytes": len(package),
                 "sha256": hashlib.sha256(package).hexdigest(), "expires": int(time.time()) + 3600}
+    computer = args.computer or re.sub(r"[^a-zA-Z0-9 ._-]", "-", socket.gethostname())[:32]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}", computer):
+        parser.error("Computer name must be 1–32 letters, numbers, spaces, dots, underscores or dashes.")
+    # Keep the signed manifest compatible with older receivers unless the
+    # sender explicitly supplies a name. The fingerprint is always shown.
+    if args.computer:
+        metadata["computer"] = computer
     if args.self_update:
         metadata["purpose"] = "usbtools-update"
     manifest = json.dumps(metadata, sort_keys=True).encode()
@@ -47,11 +55,13 @@ def main():
         signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin",
                                     "-inkey", str(args.key), "-in", str(path)],
                                    check=True, stdout=subprocess.PIPE).stdout
-    if len(signature) != 64:
+    public = subprocess.check_output(["openssl", "pkey", "-in", str(args.key),
+                                      "-pubout", "-outform", "DER"])
+    if len(signature) != 64 or len(public) != 44 or not public.startswith(bytes.fromhex("302a300506032b6570032100")):
         parser.error("Use an Ed25519 signing key.")
     host_ip, device_ip = (("172.31.253.1", "172.31.253.2") if args.transport == "wired"
                           else ("172.31.254.1", "172.31.254.2"))
-    files = {"/manifest.json": manifest, "/manifest.sig": signature, "/app.deb": package}
+    files = {"/manifest.json": manifest, "/manifest.sig": signature, "/app.deb": package, "/signer.der": public}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -78,6 +88,8 @@ def main():
     with CableServer((host_ip, 8765), Handler) as server:
         print(f"Offering {args.package} {args.version} via {args.interface}. Ctrl-C stops the offer.",
               flush=True)
+        fingerprint = hashlib.sha256(public).hexdigest()
+        print("Key SHA-256: " + " ".join(fingerprint[i:i+8] for i in range(0, 64, 8)), flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

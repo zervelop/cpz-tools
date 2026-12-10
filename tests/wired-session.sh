@@ -87,13 +87,12 @@ grep -q Offering "$d/host.log" || { cat "$d/host.log"; exit 1; }
 PYTHONPATH="$PWD/system" python3 -B - "$d" <<'PY'
 from pathlib import Path
 import sys, hashlib, shutil
-import wired, cable
+import wired, cable, keys
 
 root = Path(sys.argv[1])
 assert wired.phase() == "Connected"
-for name, limit in (("manifest.json", cable.MAX_MANIFEST), ("manifest.sig", 64)):
-    wired.retrieve(name, root / name, limit)
-manifest = cable.verify(root, root / "trusted.pem")
+manifest, fingerprint, _, token = keys.read_offer(root, wired.retrieve, root / "trusted.pem")
+assert fingerprint == keys.identity(keys.legacy_der(root / "trusted.pem")) and len(token) == 64
 wired.retrieve("app.deb", root / "app.deb", manifest["bytes"])
 assert hashlib.sha256((root / "app.deb").read_bytes()).hexdigest() == manifest["sha256"]
 if shutil.which("dpkg-deb"):

@@ -17,6 +17,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cable
+import keys
 import wired
 
 CONFIG = Path("/etc/usbtools/direct-ethernet.json")
@@ -93,13 +94,16 @@ def serve(client, iface, transport, dhcp):
         client.sendall(b"connected\n" if "LOWER_UP" in flags else b"waiting\n")
         return
     limits = {b"manifest.json\n": cable.MAX_MANIFEST, b"manifest.sig\n": 64,
-              b"app.deb\n": cable.MAX_DEB}
+              b"app.deb\n": cable.MAX_DEB, b"signer.der\n": keys.DER_SIZE}
     if name not in limits or dhcp.poll() is not None:
         return
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "download"
         try:
             cable.retrieve(name.strip().decode("ascii"), target, limits[name], transport)
+        except cable.NotOffered:
+            client.sendall(b"missing\n")
+            return
         except cable.Invalid as exc:
             # No remote data or raw errors are passed to the local client.
             client.sendall(b"unavailable\n" if "Could not read" in str(exc) else b"invalid\n")

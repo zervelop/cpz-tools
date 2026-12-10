@@ -23,7 +23,7 @@ unattached. Other USB gadgets must be off.
   while Ethernet is enabled. Turn it off to set the host USB address manually
   to `172.31.254.1/30` on that interface only. zervelop tools remembers that choice.
   The Cardputer is always `172.31.254.2/30`.
-- **Cable Installer** is independent of DHCP, and needs a trusted signing key.
+- **Cable Installer** is independent of DHCP, and checks every offer's signing key.
 - Turning Ethernet off disables both tools. Nothing is enabled at boot.
   Closing the app leaves the chosen tools running until disabled or rebooted.
 - Open **Connection details** from the app menu for link details. USB peers uses the kernel neighbour table. Ping the Cardputer to populate
@@ -35,13 +35,10 @@ For the first setup, create an Ed25519 signing key on your trusted host:
 
     umask 077
     openssl genpkey -algorithm ED25519 -out cable-signer.pem
-    openssl pkey -in cable-signer.pem -pubout -out cable-signer.pub
-
-Using a trusted setup path (e.g. the mounted Cardputer SD), install **only**
-the public key as the root-owned file `/etc/usbtools/trusted.pem` (directory
-0755, public file 0644). Never copy the private key to the Cardputer or repo.
-A signer can authorize packages whose Debian scripts run as root; only sign
-packages you trust. There is no bundled signer and no unsigned fallback.
+Never copy the private key to the Cardputer or repo. Existing provisioned
+keys in `/etc/usbtools/trusted.pem` remain approved unless forgotten in the
+app. Only sign packages you trust: accepted Debian packages can run
+installation scripts as root. There is no unsigned fallback.
 
 On the Linux host, use the USB link with DHCP or its static address and offer
 one package (substitute your actual interface, package name and version):
@@ -50,18 +47,29 @@ one package (substitute your actual interface, package name and version):
       --package cardputer-zero-restic --version 0.5.1 cardputer-zero-restic_0.5.1_arm64.deb
 
 The sender binds only to the selected interface at `172.31.254.1:8765`.
-It serves only the manifest, its signature, and a fixed copy of that package.
+It serves the signed manifest, public key, and a fixed copy of the package.
+The sender prints its SHA-256 public-key fingerprint. For receivers on
+0.7.0 or newer, optionally add `--computer "My Pi4"` to sign a short name
+alongside the offer. Omit this option when upgrading an older receiver.
 If the host firewall blocks the port, allow it only on this USB interface
 from `172.31.254.2`, not on LAN/Tailscale.
 
 On the Cardputer, open **Install via USB** and approve enabling any missing
 USB features. Keep the waiting screen open; it checks automatically and
-prompts when a new signed offer arrives. Review the package and approve
-with the device password, or reject it. Leaving the waiting screen stops
+prompts when a new signed offer arrives. For an unknown computer, compare
+the full fingerprint with the sender, then choose **Deny**, **Allow once**,
+or **Always allow**. **Allow once** applies to exactly that signed offer
+on that cable path, expires within three minutes, and is consumed when the
+package is staged. **Always allow** remembers the key across restarts.
+Open **Approved computers** to view fingerprints and forget keys. A name
+is just a label; the fingerprint identifies the key.
+
+After key approval, review the package separately and approve with the
+device password, or reject it. Leaving the waiting screen stops
 checking and closes the installer connection permission, but leaves Ethernet
 and DHCP alone.
 The Cardputer initiates all connections; it doesn't open an SSH
-or upload listener. It verifies the pinned signature, approved manifest,
+or upload listener. It verifies the signature under the approved key, approved manifest,
 size, SHA-256 and Debian metadata. It refuses downgrades.
 Apps are limited to 32 MiB and must have
 their dependencies already installed. Stop the sender with Ctrl+C. Check the
