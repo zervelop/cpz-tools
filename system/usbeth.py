@@ -299,6 +299,27 @@ def installer_toggle(on):
         marker.unlink()
 
 
+def prepare_installer():
+    if not KEY.is_file():
+        raise Problem("No trusted cable signing key is configured.")
+    started = not read(GADGET / "UDC")
+    if started:
+        start()
+    try:
+        installer_toggle(True)
+    except (OSError, Problem, subprocess.SubprocessError):
+        if started:
+            stop()
+        raise
+
+
+def cancel_installer():
+    # A verified local admin can close the temporary network permission.
+    # Leave Ethernet (and its DHCP preference) unchanged.
+    if read(GADGET / "UDC") and (RUN / "installer").exists():
+        installer_toggle(False)
+
+
 def require_installer():
     require_link()
     if not (RUN / "installer").exists():
@@ -558,7 +579,10 @@ def request(conn, user):
         return status()
     if action == "preview" and set(obj) == {"action"}:
         return {"preview": preview()}
-    changes = {"enable": start, "disable": stop,
+    if action == "installer-cancel" and set(obj) == {"action"}:
+        cancel_installer()
+        return status()
+    changes = {"enable": start, "disable": stop, "installer-prepare": prepare_installer,
                "dhcp-on": lambda: dhcp_preference(True), "dhcp-off": lambda: dhcp_preference(False),
                "installer-on": lambda: installer_toggle(True), "installer-off": lambda: installer_toggle(False)}
     if isinstance(action, str) and action in changes and set(obj) == {"action", "password"}:

@@ -25,10 +25,14 @@ class UsbEth(g.Page):
         self.answer = None
         self.action = ""
         self.message = ""
+        self.setup_asked = False
+        self.dialog_open = False
+        self.seen_offers = set()
+        self.close_pending = False
 
     def title(self):
-        return {"status": "USB Tools", "installer": "Cable Installer",
-                "ethernet": "Ethernet", "details": "Connection"}[self.view]
+        return {"status": "USB Tools", "installer": "Install via USB",
+                "ethernet": "Ethernet", "details": "Connection details"}[self.view]
 
     def icon(self):
         return "network"
@@ -58,13 +62,14 @@ class UsbEth(g.Page):
 
     def commands(self, cmds):
         if self.view == "status":
-            cmds.action(self.show_connection, "Connection")
+            cmds.action(self.show_connection, "Connection details")
 
     def show_connection(self, cx, step):
         self.goto(cx, "details")
 
     def refresh(self, cx):
-        self.issue(cx, "status")
+        if not self.dialog_open:
+            self.issue(cx, "status")
 
     def goto(self, cx, view):
         self.view = view
@@ -75,24 +80,9 @@ class UsbEth(g.Page):
         s = self.link
         ethernet = s.get("enabled", False)
         ready = s.get("can_toggle", False)
-        installer = s.get("installer", False)
         dhcp = s.get("dhcp", False)
         dhcp_wanted = s.get("dhcp_wanted", True)
         phase = s.get("phase", "Checking…")
-        if self.view == "installer":
-            blocked = ("Turn on Ethernet first" if not ethernet else
-                       "No trusted key" if not s.get("trusted") else "")
-            search_blocked = ("Turn on Cable Installer" if not installer else
-                              "Connect the cable first" if phase != "Connected" else "")
-            return [
-                (g.Row.link("Cable Installer", value="On" if installer else "Off",
-                            icon="power", disabled=blocked),
-                 None if blocked else lambda cx: self.feature(cx, "installer", "Cable Installer", installer)),
-                (g.Row.link("Check for an app", icon="search", disabled=search_blocked),
-                 None if search_blocked else lambda cx: self.issue(cx, "preview")),
-                (g.Row.info("Last install", "", note=s.get("install_result") or "No installs this session"),
-                 None),
-            ]
         if self.view == "details":
             addresses = ", ".join(s.get("addresses", []))
             peers = s.get("peers", [])
@@ -124,16 +114,90 @@ class UsbEth(g.Page):
         return [
             (g.Row.link("Ethernet", value=phase, icon="network"),
              lambda cx: self.goto(cx, "ethernet")),
-            (g.Row.link("Install apps", value="On" if installer else "Off", icon="download"),
-             lambda cx: self.goto(cx, "installer")),
+            (g.Row.link("Install via USB", icon="download"), self.open_installer),
         ]
 
     def draw(self, ui):
+        if self.view == "installer":
+            self.draw_installer(ui)
+            return
         if self.message:
             ui.text(self.message)
         ui.list(self.list, [row for row, _ in self.rows()])
 
+    def draw_installer(self, ui):
+        status = self.link
+        result = status.get("install_result", "")
+        if self.action == "install" and self.id:
+            ui.heading("Downloading")
+            ui.text("Keep the USB cable connected.")
+        elif result == "Installing…":
+            ui.heading("Installing")
+            ui.text("The link may disconnect during a USB Tools update.")
+        elif not status:
+            ui.heading("Checking USB Tools")
+        elif not status.get("trusted"):
+            ui.heading("Trusted key needed")
+            ui.text("Set up the host signing key before installing.")
+        elif not status.get("installer"):
+            ui.heading("Set up USB install")
+            ui.text("USB Ethernet is required.")
+        elif status.get("phase") != "Connected":
+            ui.heading("Connect the USB cable")
+            ui.text("Use the right USB-C port in Slave mode.")
+        else:
+            ui.heading("Waiting for an offer")
+            ui.text("Keep this screen open. New offers appear here automatically.")
+        if self.message:
+            ui.text(self.message)
+        elif result and result != "Installing…":
+            ui.text(result)
+
+    def open_installer(self, cx):
+        self.setup_asked = False
+        self.seen_offers.clear()
+        self.message = ""
+        self.goto(cx, "installer")
+        self.refresh(cx)
+
+    def advance_installer(self, cx):
+        if self.view != "installer" or self.dialog_open or not cx.in_front:
+            return
+        status = self.link
+        if not status.get("trusted") or status.get("install_result") == "Installing…":
+            return
+        if status.get("installer"):
+            if status.get("phase") == "Connected":
+                self.issue(cx, "preview")
+            return
+        if self.setup_asked:
+            return
+        if not status.get("enabled") and not status.get("can_toggle"):
+            self.message = status.get("hint") or "USB Ethernet is unavailable."
+            return
+        self.setup_asked = self.dialog_open = True
+
+        def authorised(cx, answer):
+            self.dialog_open = False
+            if answer.yes and self.view == "installer":
+                self.issue(cx, "installer-prepare", password=answer.text)
+            else:
+                self.back(cx)
+
+        def agreed(cx, answer):
+            if answer.yes:
+                cx.ask(g.Dialog.device_password(), authorised)
+            else:
+                self.dialog_open = False
+                self.back(cx)
+
+        explanation = ("Turn on USB Ethernet and Cable Installer?" if not status.get("enabled") else
+                       "Allow signed app offers from the USB host?")
+        cx.ask(g.Dialog.confirm("Install via USB", explanation, yes="Enable"), agreed)
+
     def key(self, key, cx):
+        if self.view == "installer":
+            return
         selected = self.list.key(key)
         if selected and selected.kind == g.Action.OPEN and not self.id:
             choices = self.rows()
@@ -141,7 +205,15 @@ class UsbEth(g.Page):
                 choices[selected.index][1](cx)
 
     def back(self, cx):
-        if self.view != "status":
+        if self.view == "installer":
+            self.close_pending = bool(self.link.get("installer") or
+                                      (self.id and self.action == "installer-prepare"))
+            self.message = ""
+            self.goto(cx, "status")
+            if self.close_pending and not self.id:
+                self.close_pending = False
+                self.issue(cx, "installer-cancel")
+        elif self.view != "status":
             self.goto(cx, "status")
         return False
 
@@ -179,13 +251,22 @@ class UsbEth(g.Page):
                                 yes="Continue"), agreed)
 
     def approve_offer(self, cx, offer):
+        if (self.view != "installer" or not cx.in_front or self.dialog_open
+                or offer["offer"] in self.seen_offers):
+            return
+        self.seen_offers.add(offer["offer"])
+        self.dialog_open = True
+
         def authorised(cx, answer):
-            if answer.yes:
+            self.dialog_open = False
+            if answer.yes and self.view == "installer":
                 self.issue(cx, "install", offer=offer["offer"], password=answer.text)
 
         def agreed(cx, answer):
             if answer.yes:
                 cx.ask(g.Dialog.device_password(), authorised)
+            else:
+                self.dialog_open = False
 
         if offer.get("self_update"):
             caption = f"Version {offer['version']}. The USB link will disconnect after download."
@@ -216,19 +297,31 @@ class UsbEth(g.Page):
         elif event.kind == g.JobEvent.DONE:
             self.id = 0
             answer = self.answer or {}
-            if answer.get("ok") and event.code == 0:
+            action = self.action
+            ok = answer.get("ok") and event.code == 0
+            if ok:
                 result = answer["status"]
-                self.message = ""
-                if self.action == "preview":
+                if action == "preview":
                     self.approve_offer(cx, result["preview"])
                 else:
                     self.link = result
-                    if self.action == "install":
+                    if action != "status":
+                        self.message = ""
+                    if action == "install":
                         cx.toast(self.link.get("install_result") or "Install queued.")
-            elif self.action == "status" and not self.link:
-                self.message = answer.get("error", "USB status unavailable.")
+                    if action == "status" and self.view != "installer":
+                        self.message = ""
+            elif action == "preview":
+                error = answer.get("error", "")
+                # No host offering a package is the normal waiting state.
+                self.message = "" if error == "Could not read an offer from the USB host." else error
             else:
-                self.message = answer.get("error", "Could not change the USB link.")
+                self.message = answer.get("error", "USB operation failed.")
+            if self.close_pending:
+                self.close_pending = False
+                self.issue(cx, "installer-cancel")
+            elif ok and action in ("status", "installer-prepare"):
+                self.advance_installer(cx)
             cx.redraw()
 
 

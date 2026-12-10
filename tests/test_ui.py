@@ -2,7 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location("usbtools_app", Path(__file__).resolve().parents[1] / "app.py")
 app = importlib.util.module_from_spec(spec)
@@ -20,7 +20,7 @@ class Views(unittest.TestCase):
             self.page.link = status
             items = self.page.rows()
             self.assertEqual([row._label for row, _ in items],
-                             ["Ethernet", "Install apps"])
+                             ["Ethernet", "Install via USB"])
             self.assertEqual(items[0][0]._value, status.get("phase", "Checking…"))
             self.assertTrue(items[0][1])
 
@@ -50,7 +50,7 @@ class Views(unittest.TestCase):
             cx.every.assert_called_once_with(4000, self.page.tick)
         commands = Mock()
         self.page.commands(commands)
-        commands.action.assert_called_once_with(self.page.show_connection, "Connection")
+        commands.action.assert_called_once_with(self.page.show_connection, "Connection details")
 
     def test_hidden_menu_connection_opens_diagnostics(self):
         from unittest.mock import Mock
@@ -60,15 +60,48 @@ class Views(unittest.TestCase):
         self.assertEqual(self.page.view, "details")
         cx.redraw.assert_called_once()
 
-    def test_offer_action_only_available_on_a_connected_and_enabled_installer(self):
+    def test_waiting_screen_checks_without_a_button(self):
         self.page.view = "installer"
-        for installer, phase, expected in (
-            (False, "Connected", False), (True, "Waiting for cable", False), (True, "Connected", True)
-        ):
-            self.page.link = {"enabled": True, "installer": installer, "trusted": True, "phase": phase}
-            rows = self.page.rows()
-            self.assertEqual(bool(rows[1][1]), expected)
-            self.assertEqual(rows[2][0]._note, "No installs this session")
+        self.page.link = {"enabled": True, "installer": True, "trusted": True, "phase": "Connected"}
+        cx, ui = Mock(in_front=True), Mock()
+        with patch.object(self.page, "issue") as issue:
+            self.page.advance_installer(cx)
+            issue.assert_called_once_with(cx, "preview")
+        self.page.draw(ui)
+        ui.heading.assert_called_once_with("Waiting for an offer")
+
+    def test_setup_prompts_once_before_running_password_gated_prepare(self):
+        self.page.view = "installer"
+        self.page.link = {"enabled": False, "can_toggle": True, "installer": False, "trusted": True}
+        cx = Mock(in_front=True)
+        with patch.object(self.page, "issue") as issue:
+            self.page.advance_installer(cx)
+            self.page.advance_installer(cx)
+            cx.ask.assert_called_once()
+            cx.ask.call_args.args[1](cx, Mock(yes=True))
+            issue.assert_not_called()
+            cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
+            issue.assert_called_once_with(cx, "installer-prepare", password="fixture")
+
+    def test_rejected_offer_does_not_prompt_again_or_install(self):
+        self.page.view = "installer"
+        cx = Mock(in_front=True)
+        offer = {"package": "fixture", "version": "1.0", "offer": "f" * 64}
+        with patch.object(self.page, "issue") as issue:
+            self.page.approve_offer(cx, offer)
+            cx.ask.call_args.args[1](cx, Mock(yes=False))
+            self.page.approve_offer(cx, offer)
+            cx.ask.assert_called_once()
+            issue.assert_not_called()
+
+    def test_back_stops_listening_without_stopping_ethernet(self):
+        self.page.view = "installer"
+        self.page.link = {"enabled": True, "installer": True}
+        cx = Mock()
+        with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
+            self.page.back(cx)
+            issue.assert_called_once_with(cx, "installer-cancel")
+        self.assertEqual(self.page.view, "status")
 
     def test_diagnostics_are_on_the_connection_page(self):
         self.page.view = "details"

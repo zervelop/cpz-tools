@@ -6,7 +6,7 @@ remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
 ## USB Ethernet
 
-Install with `sudo apt install ./usbtools_0.4.4_arm64.deb`. It needs
+Install with `sudo apt install ./usbtools_0.5.0_arm64.deb`. It needs
 `dnsmasq-base` (not the system-wide dnsmasq service) and `openssl`.
 
 Eject any attached Cardputer USB storage, switch to **Slave**, and connect the
@@ -24,7 +24,7 @@ unattached. Other USB gadgets must be off.
 - **Cable Installer** is independent of DHCP, and needs a trusted signing key.
 - Turning Ethernet off disables both tools. Nothing is enabled at boot.
   Closing the app leaves the chosen tools running until disabled or rebooted.
-- Open **Connection** from the app menu for link details. USB peers uses the kernel neighbour table. Ping the Cardputer to populate
+- Open **Connection details** from the app menu for link details. USB peers uses the kernel neighbour table. Ping the Cardputer to populate
   the table. This cable advertises no gateway or DNS and does not forward traffic.
 
 ## Cable Installer
@@ -52,9 +52,13 @@ It serves only the manifest, its signature, and a fixed copy of that package.
 If the host firewall blocks the port, allow it only on this USB interface
 from `172.31.254.2`, not on LAN/Tailscale.
 
-On the Cardputer, open **Install apps**, turn on **Cable Installer**, then
-choose **Check for an app**, review the signed name and version, and confirm with the device
-password. The Cardputer initiates all connections; it doesn't open an SSH
+On the Cardputer, open **Install via USB** and approve enabling any missing
+USB features. Keep the waiting screen open; it checks automatically and
+prompts when a new signed offer arrives. Review the package and approve
+with the device password, or reject it. Leaving the waiting screen stops
+checking and closes the installer connection permission, but leaves Ethernet
+and DHCP alone.
+The Cardputer initiates all connections; it doesn't open an SSH
 or upload listener. It verifies the pinned signature, approved manifest,
 size, SHA-256 and Debian metadata. It refuses downgrades.
 Apps are limited to 32 MiB and must have
@@ -70,7 +74,7 @@ on, Pi4 can offer a newer USB Tools build through the same workflow:
     python3 tools/offer.py --interface YOUR_USB_INTERFACE --key cable-signer.pem \
       --self-update --package usbeth --version NEW_VERSION usbtools_NEW_VERSION_arm64.deb
 
-In **Install apps**, check for the offer and approve it with the device
+In **Install via USB**, wait for the offer and approve it with the device
 password. The fully verified package is staged before the app acknowledges
 the request. The package upgrade then disconnects Ethernet, DHCP and Cable
 Installer; it does not fetch anything else. Reopen USB Tools to pick up

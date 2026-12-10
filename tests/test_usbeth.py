@@ -122,6 +122,18 @@ class UsbEth(unittest.TestCase):
             self.request({"action": "install", "password": "fixture", "offer": "0" * 64})
             queue.assert_called_once_with("0" * 64)
 
+    def test_install_setup_auth_and_cancel_only_narrows_permission(self):
+        with (patch.object(u, "authenticate") as auth, patch.object(u, "prepare_installer") as prepare,
+              patch.object(u, "cancel_installer") as cancel, patch.object(u, "status", return_value={})):
+            with self.assertRaises(u.Problem):
+                self.request({"action": "installer-prepare"})
+            self.request({"action": "installer-prepare", "password": "fixture"})
+            auth.assert_called_once_with("fixture", "fixture")
+            prepare.assert_called_once()
+            self.request({"action": "installer-cancel"})
+            cancel.assert_called_once()
+            auth.assert_called_once()
+
     def test_self_update_requires_a_strictly_newer_version(self):
         offer = {"package": "usbeth", "version": "0.4.0", "purpose": "usbtools-update"}
         current = SimpleNamespace(returncode=0, stdout=b"installed|0.4.0")
