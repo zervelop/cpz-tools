@@ -36,11 +36,11 @@ class Views(unittest.TestCase):
         rows = self.page.rows()
         self.assertEqual([row._label for row, _ in rows], ["USB Ethernet", "DHCP server"])
         self.assertEqual(rows[1][0]._value, "Off")
-        self.assertEqual(rows[1][0]._note, "Auto-start on")
+        self.assertFalse(rows[1][0]._note)
         self.assertTrue(rows[1][1])
         self.page.link["dhcp_wanted"] = False
         self.assertEqual(self.page.rows()[1][0]._value, "Off")
-        self.assertEqual(self.page.rows()[1][0]._note, "Auto-start off")
+        self.assertFalse(self.page.rows()[1][0]._note)
         self.page.link.update(enabled=True, dhcp=True, dhcp_wanted=True)
         self.assertEqual(self.page.rows()[1][0]._value, "On")
         self.page.link.update(enabled=False)

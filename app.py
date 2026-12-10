@@ -182,14 +182,11 @@ class UsbEth(g.Page):
             title = "Clear stalled link" if s.get("stale") else "USB Ethernet"
             details = s.get("hint") or "Checking USB controller…"
             dhcp_on = bool(ethernet and dhcp)
-            dhcp_note = ("Auto-start on" if dhcp_wanted else "Auto-start off")
-            if ethernet and dhcp_wanted and not dhcp_on:
-                dhcp_note = "Could not start. Toggle to retry."
             return [
                 (g.Row.link(title, value=phase, icon="power", disabled="" if ready else details),
                  self.toggle if ready else None),
                 (g.Row.link("DHCP server", value="On" if dhcp_on else "Off",
-                            icon="settings", note=dhcp_note,
+                            icon="settings",
                             disabled="" if s else "Checking USB settings…"),
                  (lambda cx: self.feature(cx, "dhcp", "DHCP server", dhcp_wanted)) if s else None),
             ]
