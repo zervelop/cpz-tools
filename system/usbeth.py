@@ -94,13 +94,13 @@ def owner(udc):
 
 
 def availability():
-    if HUB.exists():
-        return "Set USB switch to Slave"
+    # Like Gh0st Keyboard, arm the gadget whenever the device controller
+    # exists. The host hub is a live status hint, not a gate on binding.
     if not CONFIG.is_dir():
         return "USB gadget support unavailable"
     names = controller()
     if not names:
-        return "Set USB switch to Slave"
+        return "USB device controller unavailable"
     if len(names) != 1:
         return "USB controller is ambiguous"
     if owner(names[0]):
@@ -274,6 +274,18 @@ def peers(rows):
     return out[:8]
 
 
+def link_phase(state, carrier):
+    # Match Gh0st Keyboard's ordering: the hub only implies Host when
+    # the controller says "not attached", not while it is enumerating.
+    if state == "configured":
+        return "Connected" if carrier else "USB enumerated"
+    if state == "suspended":
+        return "Host asleep"
+    if state == "not attached" and HUB.exists():
+        return "Switch is in Host"
+    return "Waiting for cable" if state else "USB controller unavailable"
+
+
 def status():
     udc = read(GADGET / "UDC")
     if not udc:
@@ -286,10 +298,7 @@ def status():
     dev = NET / IFACE
     state = read(u / "state")
     carrier = read(dev / "carrier") == "1"
-    phase = ("Connected" if state == "configured" and carrier else
-             "Host asleep" if state == "suspended" else
-             "USB enumerated" if state == "configured" else
-             "Switch is in Host" if HUB.exists() else "Waiting for cable")
+    phase = link_phase(state, carrier)
     link = ask_ip("-4", "address", "show", "dev", IFACE)
     addresses = [f"{a['local']}/{a['prefixlen']}" for row in link for a in row.get("addr_info", [])
                  if a.get("family") == "inet" and "local" in a and "prefixlen" in a]
@@ -299,7 +308,7 @@ def status():
         count[key] = int(val) if val.isdecimal() else 0
     return {"enabled": True, "can_toggle": True, "phase": phase, "hint": "",
             "addresses": addresses, "speed": read(u / "current_speed"), "mac": read(dev/"address"),
-            "host_ip": HOST_IP, "peers": peers(ask_ip("-4", "neigh", "show", "dev", IFACE)) if carrier else [],
+            "host_ip": HOST_IP, "peers": peers(ask_ip("-4", "neigh", "show", "dev", IFACE)) if phase == "Connected" else [],
             "firewall": firewall_present(), **count}
 
 

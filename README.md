@@ -1,14 +1,14 @@
 # usbeth
 
-A Gh0st OS 0.7 app for the Cardputer Zero. Toggle a point-to-point USB Ethernet link and see the device address, cable state, observed peer IP/MAC, transfer counters and link speed. First build: 0.1.0.
+A Gh0st OS 0.7 app for the Cardputer Zero. Toggle a point-to-point USB Ethernet link and see the device address, cable state, observed peer IP/MAC, transfer counters and link speed. Current build: 0.1.1.
 
 ## Try it
 
 Install the ARM64 package on Gh0st OS with:
 
-    sudo apt install ./usbeth_0.1.0_arm64.deb
+    sudo apt install ./usbeth_0.1.1_arm64.deb
 
-Eject any attached USB storage first. Set the side USB switch to **Slave** and plug a data cable into the **right-hand USB-C2 port** and your host (for example Pi4). In **usbeth**, select **Turn on USB Ethernet** and confirm with the Cardputer device password. The built-in USB keyboard and other active gadgets must be turned off first. The cable uses CDC ECM Ethernet, intended for Linux and macOS. Windows and mobile hosts are not part of this first version.
+Eject any attached USB storage first. Set the side USB switch to **Slave** and plug a data cable into the **right-hand USB-C2 port** and your host (for example Pi4). In **usbeth**, select **Turn on USB Ethernet** and confirm with the Cardputer device password. You can also enable usbeth in Host mode, then switch to Slave without rebooting. Like [Gh0st Keyboard](https://github.com/therezor/CardPuterZeroOS/blob/v0.7.0/crates/gh0st-keyboard/src/link/usb.rs), it uses the live USB controller state and only reports Host mode when the controller is unattached and the onboard hub is present. The built-in USB keyboard and other active gadgets must be turned off first. The cable uses CDC ECM Ethernet, intended for Linux and macOS. Windows and mobile hosts are not part of this first version.
 
 On the Linux host, find the new interface by comparing before and after plugging in:
 

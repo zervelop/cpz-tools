@@ -67,9 +67,8 @@ class UsbEth(unittest.TestCase):
                 build.assert_not_called()
                 foreign.write_text("")
                 (t/"hub").mkdir()
-                with self.assertRaisesRegex(u.Problem,"Slave"):
-                    u.start()
-                (t/"hub").rmdir()
+                # The host hub must not block an otherwise available UDC.
+                self.assertEqual(u.availability(), "")
                 with patch.object(u,"subnet_free",return_value=False):
                     with self.assertRaisesRegex(u.Problem,"overlaps"):
                         u.start()
@@ -78,6 +77,44 @@ class UsbEth(unittest.TestCase):
                     u.start()
                     fw.assert_called_once()
                     build.assert_called_once_with("fixture.usb")
+
+    def test_status_tracks_live_switch_without_rebinding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            hub, controllers, config, net = (t / k for k in ("hub", "udc", "config", "net"))
+            gadget, port, nic = config / "own", controllers / "fixture.usb", net / u.IFACE
+            for path in (hub, gadget, port, nic):
+                path.mkdir(parents=True)
+            (gadget / "UDC").write_text(port.name)
+            with (patch.object(u, "HUB", hub), patch.object(u, "UDCS", controllers),
+                  patch.object(u, "CONFIG", config), patch.object(u, "GADGET", gadget),
+                  patch.object(u, "NET", net), patch.object(u, "ask_ip", return_value=[]),
+                  patch.object(u, "firewall_present", return_value=True),
+                  patch.object(u, "build") as build):
+                def get_phase(state, carrier):
+                    (port / "state").write_text(state)
+                    (nic / "carrier").write_text(carrier)
+                    result = self.request({"action": "status"})
+                    self.assertTrue(result["enabled"])
+                    return result["phase"]
+
+                self.assertEqual(get_phase("not attached", "0"), "Switch is in Host")
+                hub.rmdir()
+                self.assertEqual(get_phase("not attached", "0"), "Waiting for cable")
+                hub.mkdir()  # A lingering hub entry must not shadow controller state.
+                self.assertEqual(get_phase("powered", "0"), "Waiting for cable")
+                self.assertEqual(get_phase("configured", "0"), "USB enumerated")
+                self.assertEqual(get_phase("configured", "1"), "Connected")
+                self.assertEqual(get_phase("suspended", "0"), "Host asleep")
+                self.assertEqual(get_phase("not attached", "0"), "Switch is in Host")
+                build.assert_not_called()
+
+    def test_missing_controller_is_not_reported_as_host_mode(self):
+        with (patch.object(u, "controller", return_value=[]),
+              patch.object(u, "CONFIG") as config):
+            config.is_dir.return_value = True
+            self.assertEqual(u.availability(), "USB device controller unavailable")
+            self.assertEqual(u.link_phase("", False), "USB controller unavailable")
 
     def test_build_writes_only_its_ecm_gadget(self):
         with tempfile.TemporaryDirectory() as tmp:
