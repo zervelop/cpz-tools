@@ -446,6 +446,32 @@ class Views(unittest.TestCase):
                 self.page.approve_offer(cx, offer)
                 cx.ask.assert_called_once()
 
+    def test_wrong_install_password_stays_visible_and_retries_same_offer(self):
+        page = self.page
+        page.view, page.wired = "installer", True
+        offer = {"offer": "a" * 64, "saved_key": True}
+        cx = Mock(in_front=True)
+        cx.spawn_with_input.return_value = 42
+        page.request_install_password(cx, offer, trust="always")
+        cx.ask.call_args.args[1](cx, Mock(yes=True, text="wrong-fixture"))
+        page.job(42, Mock(kind=app.g.JobEvent.LINE,
+                          line='{"ok":false,"error":"Device password not accepted."}'), cx)
+        page.job(42, Mock(kind=app.g.JobEvent.DONE, code=1), cx)
+        self.assertEqual(page.install_password_request, (offer, {"trust": "always"}))
+        self.assertNotIn("wrong-fixture", repr(page.install_password_request))
+        with patch.object(page, "issue") as issue:
+            page.refresh(cx)
+            issue.assert_not_called()
+            ui = Mock()
+            page.draw(ui)
+            ui.heading.assert_called_once_with("Incorrect device password")
+            row, retry = page.rows()[0]
+            self.assertEqual(row._label, "Try again")
+            retry(cx)
+            cx.ask.call_args.args[1](cx, Mock(yes=True, text="correct-fixture"))
+            issue.assert_called_once_with(cx, "wired-install", offer=offer["offer"],
+                                          password="correct-fixture", trust="always")
+
     def test_approved_key_management_shows_fingerprint_and_forget(self):
         entry = {"name": "Pi4", "key": "a" * 64}
         self.page.view = "keys"

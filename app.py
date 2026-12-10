@@ -17,6 +17,7 @@ NO_UPDATE_MESSAGES = {
     "Could not read an offer from the Ethernet host.",
     "zervelop tools is already on this version or newer.",
 }
+PASSWORD_REJECTIONS = {"Device password not accepted.", "Enter the device password."}
 INSTALL_STEPS = {
     "queued": (0, "Preparing…"),
     "verify": (1, "Verifying package…"),
@@ -57,6 +58,8 @@ class UsbEth(g.Page):
         self.clock = 0
         self.poll_ms = 0
         self.download = 0
+        self.install_password_request = None
+        self.install_password_error = ""
         self.install_attempt = None
         self.install_deadline = 0
         self.install_state = {}
@@ -132,6 +135,8 @@ class UsbEth(g.Page):
         self.goto(cx, "details")
 
     def refresh(self, cx):
+        if self.view == "installer" and self.install_password_error:
+            return
         if self.install_deadline:
             self.refresh_install(cx)
             return
@@ -228,13 +233,23 @@ class UsbEth(g.Page):
         self.seen_offers.add(offer["offer"])
         self.dialog_open = True
         action = self.install_action("install", "wired-install")
+        self.install_password_request = None
+        self.install_password_error = ""
 
         def authorised(cx, answer):
             self.dialog_open = False
             if answer.yes and self.view == "installer":
+                self.install_password_request = (offer, fields)
                 self.issue(cx, action, offer=offer["offer"], password=answer.text, **fields)
+                if not self.id:
+                    self.install_password_request = None
 
         cx.ask(g.Dialog.device_password(), authorised)
+
+    def retry_install_password(self, cx):
+        if self.install_password_request:
+            offer, fields = self.install_password_request
+            self.request_install_password(cx, offer, **fields)
 
     def forget_key(self, cx):
         entry = self.focus_key
@@ -260,6 +275,8 @@ class UsbEth(g.Page):
 
     def rows(self):
         if self.view == "installer":
+            if self.install_password_error:
+                return [(g.Row.link("Try again", icon="lock"), self.retry_install_password)]
             return ([(g.Row.link("Close app", icon="power"), lambda cx: cx.quit())]
                     if self.show_close_app() else [])
         if self.view == "trust":
@@ -378,6 +395,10 @@ class UsbEth(g.Page):
     def draw_installer(self, ui):
         status = self.install_status()
         result = self.link.get("install_result", "")
+        if self.install_password_error:
+            ui.heading(self.install_password_error)
+            ui.list(self.list, [row for row, _ in self.rows()])
+            return
         if self.action in INSTALL_ACTIONS and self.id:
             ui.heading("Downloading")
             ui.progress(f"{self.download}% downloaded", self.download)
@@ -449,6 +470,8 @@ class UsbEth(g.Page):
         self.wired = wired
         self.setup_asked = self.pair_asked = self.pair_started = False
         self.install_state = {}
+        self.install_password_request = None
+        self.install_password_error = ""
         self.pair_ticket = None
         self.seen_offers.clear()
         self.message = ""
@@ -547,7 +570,7 @@ class UsbEth(g.Page):
         cx.ask(g.Dialog.device_password(), authorised)
 
     def key(self, key, cx):
-        if self.view == "trust-key" or (self.view == "installer" and not self.show_close_app()):
+        if self.view == "trust-key" or (self.view == "installer" and not (self.show_close_app() or self.install_password_error)):
             return
         selected = self.list.key(key)
         if selected and selected.kind == g.Action.OPEN and not self.id:
@@ -570,6 +593,8 @@ class UsbEth(g.Page):
             self.goto(cx, "keys")
             return False
         if self.view == "installer":
+            self.install_password_request = None
+            self.install_password_error = ""
             if self.install_deadline or (self.id and self.action in INSTALL_ACTIONS):
                 cx.toast("Installation is in progress.")
                 return False
@@ -675,7 +700,16 @@ class UsbEth(g.Page):
             answer = self.answer or {}
             action = self.action
             ok = answer.get("ok") and event.code == 0
-            if ok:
+            error = answer.get("error", "")
+            retry_password = (not ok and action in INSTALL_ACTIONS and self.view == "installer"
+                              and bool(self.install_password_request) and error in PASSWORD_REJECTIONS)
+            if action in INSTALL_ACTIONS and not retry_password:
+                self.install_password_request = None
+            if retry_password:
+                self.install_password_error = ("Incorrect device password" if error == "Device password not accepted."
+                                               else "Enter the device password")
+                self.list = g.List(stopping=True)
+            elif ok:
                 result = answer["status"]
                 if action in ("preview", "wired-preview"):
                     self.message = ""
@@ -706,7 +740,9 @@ class UsbEth(g.Page):
                 # A missing offer or an already-installed self-update is idle.
                 self.message = "" if error in NO_UPDATE_MESSAGES else error
             else:
-                self.message = answer.get("error", "USB operation failed.")
+                self.message = error or "USB operation failed."
+                if error in PASSWORD_REJECTIONS and cx.in_front:
+                    cx.toast(self.message)
             if self.close_pending:
                 op, self.close_pending = self.close_pending, ""
                 self.issue(cx, op)
