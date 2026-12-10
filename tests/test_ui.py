@@ -29,10 +29,28 @@ class Views(unittest.TestCase):
         self.page.link = {"enabled": False, "can_toggle": True}
         rows = self.page.rows()
         self.assertEqual([row._label for row, _ in rows], ["USB Ethernet", "DHCP server"])
-        self.assertEqual(rows[1][0]._value, "On")
+        self.assertEqual(rows[1][0]._value, "Off")
+        self.assertEqual(rows[1][0]._note, "Auto-start on")
         self.assertTrue(rows[1][1])
         self.page.link["dhcp_wanted"] = False
         self.assertEqual(self.page.rows()[1][0]._value, "Off")
+        self.assertEqual(self.page.rows()[1][0]._note, "Auto-start off")
+        self.page.link.update(enabled=True, dhcp=True, dhcp_wanted=True)
+        self.assertEqual(self.page.rows()[1][0]._value, "On")
+        self.page.link.update(enabled=False)
+        self.assertEqual(self.page.rows()[1][0]._value, "Off")
+
+    def test_refresh_is_automatic_without_a_button(self):
+        from unittest.mock import Mock
+        cx = Mock(in_front=True)
+        with patch.object(self.page, "refresh") as refresh:
+            self.page.poll(cx)
+            self.page.tick(cx)
+            refresh.assert_called_once_with(cx)
+            cx.every.assert_called_once_with(4000, self.page.tick)
+        commands = Mock()
+        self.page.commands(commands)
+        commands.action.assert_not_called()
 
     def test_offer_action_only_available_on_a_connected_and_enabled_installer(self):
         self.page.view = "installer"

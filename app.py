@@ -56,13 +56,6 @@ class UsbEth(g.Page):
             cx.cancel(self.clock)
             self.clock = 0
 
-    def commands(self, cmds):
-        if not self.id:
-            cmds.action(self.refresh_key, "Refresh", keys="r", chip=(7,"rotate-cw","Refresh"))
-
-    def refresh_key(self, cx, step):
-        self.refresh(cx)
-
     def refresh(self, cx):
         self.issue(cx, "status")
 
@@ -109,13 +102,14 @@ class UsbEth(g.Page):
         if self.view == "ethernet":
             title = "Clear stalled link" if s.get("stale") else "USB Ethernet"
             details = s.get("hint") or "Checking USB controller…"
-            dhcp_note = ("Saved for when Ethernet is on" if not ethernet else
-                         "Could not start. Turn off and back on to retry."
-                         if dhcp_wanted and not dhcp else "")
+            dhcp_on = bool(ethernet and dhcp)
+            dhcp_note = ("Auto-start on" if dhcp_wanted else "Auto-start off")
+            if ethernet and dhcp_wanted and not dhcp_on:
+                dhcp_note = "Could not start. Toggle to retry."
             return [
                 (g.Row.link(title, value=phase, icon="power", disabled="" if ready else details),
                  self.toggle if ready else None),
-                (g.Row.link("DHCP server", value="On" if dhcp_wanted else "Off",
+                (g.Row.link("DHCP server", value="On" if dhcp_on else "Off",
                             icon="settings", note=dhcp_note,
                             disabled="" if s else "Checking USB settings…"),
                  (lambda cx: self.feature(cx, "dhcp", "DHCP server", dhcp_wanted)) if s else None),
