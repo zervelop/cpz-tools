@@ -401,6 +401,7 @@ def stop_wired():
     p = run(SYSTEMCTL, "--no-ask-password", "stop", pairing.PAIR_SERVICE, wired.SERVICE, allow=True)
     if p.returncode:
         raise Problem("Could not stop the Ethernet session.")
+    pairing.ERROR.unlink(missing_ok=True)
 
 
 def transport_for(use_wired):
@@ -619,6 +620,13 @@ def link_phase(state, carrier):
     return "Waiting for cable" if state else "USB controller unavailable"
 
 
+def pairing_failure():
+    code = read(pairing.ERROR)
+    if code in {"pair-worker-exit", "pair-link-lost"}:
+        return pairing.MESSAGES[code]
+    return None
+
+
 def status():
     wired_phase = wired.phase()
     udc = read(GADGET / "UDC")
@@ -628,7 +636,8 @@ def status():
                          "installer": wired_phase != "Off", "mode": usb_role(),
                          "usb_active": bool(udc),
                          "peer": proposal.get("config", {}).get("peer_mac"),
-                         "pair_ticket": proposal.get("ticket"), "pair_error": proposal.get("error")},"install_result": ("Installing…" if (RUN / "install-ready").exists()
+                         "pair_ticket": proposal.get("ticket"),
+                         "pair_error": proposal.get("error") or pairing_failure()},"install_result": ("Installing…" if (RUN / "install-ready").exists()
                                   else read(RUN / "install-result")),
               "installer": (RUN / "installer").exists(),
               "dhcp_wanted": dhcp_wanted()}

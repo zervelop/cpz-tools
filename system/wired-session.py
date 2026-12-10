@@ -195,7 +195,11 @@ def pair_worker():
             os.setgid(nobody.pw_gid)
             os.setuid(nobody.pw_uid)
             print("ready", flush=True)
-            pairing.watch(sock, identity, report)
+            try:
+                pairing.watch(sock, identity, report)
+            except OSError:
+                print("pair-link-lost", flush=True)
+                raise
 
 
 def supervise(pair=False):
@@ -239,7 +243,10 @@ def supervise(pair=False):
                 notification.connect("\0" + notify_socket[1:] if notify_socket.startswith("@") else notify_socket)
                 notification.sendall(b"READY=1")
         code = child.wait()
-        if pair and not code:
+        if pair:
+            if code:
+                reason = child.stdout.read().strip()
+                raise pairing.SetupError("pair-link-lost" if reason == "pair-link-lost" else "pair-worker-exit")
             (pairing.PAIR_RUN / "pending").replace(pairing.RESULT)
             # Keep the root-owned result available until confirmation or expiry.
             time.sleep(60)

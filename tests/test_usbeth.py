@@ -20,6 +20,16 @@ class UsbEth(unittest.TestCase):
             c.sendall(json.dumps(obj).encode()+b"\n")
             return u.request(s, "fixture")
 
+    def test_pairing_failure_is_read_after_service_stops(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "wired-error"
+            with patch.object(u.pairing, "ERROR", marker):
+                self.assertIsNone(u.pairing_failure())
+                marker.write_text("pair-link-lost")
+                self.assertIn("disconnected", u.pairing_failure())
+                marker.write_text("enrollment")
+                self.assertIsNone(u.pairing_failure())
+
     def test_status_does_not_auth_or_mutate(self):
         with (patch.object(u,"status",return_value={"enabled":False}),
               patch.object(u,"authenticate") as auth, patch.object(u,"start") as start):

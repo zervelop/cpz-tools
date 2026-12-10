@@ -24,6 +24,8 @@ MESSAGES = {
     "settings": "Could not configure the isolated Ethernet interface.",
     "socket": "Could not listen for Ethernet pairing requests.",
     "worker-ready": "The Ethernet helper started but did not become ready.",
+    "pair-worker-exit": "Ethernet discovery stopped unexpectedly. Reopen this screen to retry.",
+    "pair-link-lost": "Ethernet disconnected during discovery. Check Host mode and the cable.",
     "enrollment": "The saved Ethernet port identity could not be verified.",
 }
 

@@ -28,6 +28,7 @@ class UsbEth(g.Page):
         self.message = ""
         self.setup_asked = False
         self.pair_asked = False
+        self.pair_started = False
         self.pair_ticket = None
         self.pair_peer = None
         self.dialog_open = False
@@ -254,7 +255,10 @@ class UsbEth(g.Page):
                 ui.text("Back out and reopen this screen to retry.")
             elif status.get("pairing"):
                 ui.heading("Looking for the computer")
-                ui.text("Connect it directly with Ethernet. If already connected, unplug and reconnect once.")
+                ui.text("Keep the direct Ethernet cable connected.")
+            elif self.pair_started:
+                ui.heading("Pairing stopped")
+                ui.text(self.message or "Back out and reopen this screen to retry.")
             else:
                 ui.heading("Pair the Ethernet port")
                 ui.text("Only needed before the first wired install.")
@@ -276,7 +280,7 @@ class UsbEth(g.Page):
 
     def open_installer(self, cx, wired=False):
         self.wired = wired
-        self.setup_asked = self.pair_asked = False
+        self.setup_asked = self.pair_asked = self.pair_started = False
         self.pair_ticket = None
         self.seen_offers.clear()
         self.denied_keys.clear()
@@ -396,7 +400,7 @@ class UsbEth(g.Page):
             self.goto(cx, "keys")
             return False
         if self.view == "installer":
-            if (self.install_status().get("installer") or self.install_status().get("pairing") or
+            if (self.install_status().get("installer") or self.install_status().get("pairing") or self.pair_started or
                     (self.id and self.action in ("installer-prepare", "wired-prepare", "wired-pair-start", "wired-pair-confirm"))):
                 self.close_pending = self.install_action("installer-cancel", "wired-cancel")
             self.message = ""
@@ -506,6 +510,8 @@ class UsbEth(g.Page):
                         self.goto(cx, "keys")
                 else:
                     self.link = result
+                    if action == "wired-pair-start":
+                        self.pair_started = True
                     if action != "status":
                         self.message = ""
                     if action in ("install", "wired-install"):

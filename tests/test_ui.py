@@ -143,6 +143,15 @@ class Views(unittest.TestCase):
         self.page.advance_installer(cx)
         cx.ask.assert_called_once()
 
+    def test_wired_pairing_does_not_silently_return_to_start(self):
+        self.page.view, self.page.wired = "installer", True
+        self.page.pair_started = True
+        self.page.link = {"wired": {"paired": False, "mode": "host"}}
+        ui = Mock()
+        self.page.draw(ui)
+        ui.heading.assert_called_once_with("Pairing stopped")
+        self.assertIn("retry", ui.text.call_args.args[0])
+
     def test_pairing_wizard_never_saves_without_confirming_exact_candidate(self):
         self.page.view, self.page.wired = "installer", True
         self.page.link = {"wired": {"paired": False, "mode": "host"}}
