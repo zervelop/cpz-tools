@@ -1,5 +1,5 @@
 [Unit]
-Description=Install the verified and locally approved USB Tools offer
+Description=Install the verified and locally approved zervelop tools offer
 ConditionPathExists=/run/usbeth/install-ready/app.deb
 
 [Service]

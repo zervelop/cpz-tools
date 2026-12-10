@@ -406,17 +406,17 @@ def check_installed_version(m):
         comparison = run("/usr/bin/dpkg", "--compare-versions", version, operator,
                          installed_version, allow=True).returncode
         if comparison != 1:
-            raise Problem("USB Tools is already on this version or newer." if cable.is_self_update(m)
+            raise Problem("zervelop tools is already on this version or newer." if cable.is_self_update(m)
                           else "Newer version already installed.")
     elif cable.is_self_update(m):
-        raise Problem("USB Tools is not installed cleanly. Reinstall it locally first.")
+        raise Problem("zervelop tools is not installed cleanly. Reinstall it locally first.")
 
 
 def install_staged():
     stage = RUN / "install-ready"
     if not stage.is_dir():
         return 1
-    result, rc = "Install failed. See the USB Tools installer journal.", 1
+    result, rc = "Install failed. See the zervelop tools installer journal.", 1
     try:
         m = cable.verify(stage, KEY)
         if read(stage / "approved-offer") != cable.offer_id(stage):
@@ -439,7 +439,7 @@ def install_staged():
                                     "-f=${db:Status-Status}|${Version}", package],
                                    capture_output=True, text=True, check=True, env=ENV)
         if installed.stdout == f"installed|{version}":
-            label = "USB Tools" if cable.is_self_update(m) else package
+            label = "zervelop tools" if cable.is_self_update(m) else package
             result, rc = f"Installed {label} {version}.", 0
     except (Problem, cable.Invalid) as e:
         result = str(e)

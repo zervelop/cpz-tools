@@ -14,6 +14,12 @@ class Views(unittest.TestCase):
         with patch.object(app.g, "List", return_value=object()):
             self.page = app.UsbEth()
 
+    def test_app_title_and_launcher_label(self):
+        self.assertEqual(self.page.title(), "zervelop tools")
+        desktop = Path(app.__file__).with_name("usbtools.desktop").read_text()
+        self.assertIn("Name=zervelop", desktop.splitlines())
+        self.assertIn("Exec=/usr/share/APPLaunch/bin/usbtools", desktop.splitlines())
+
     def test_home_is_a_short_summary_even_when_connected(self):
         for status in ({}, {"enabled": True, "dhcp": True, "phase": "Connected",
                             "can_toggle": True, "installer": True, "install_result": "Installed."}):

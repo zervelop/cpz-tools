@@ -1,7 +1,9 @@
-# USB Tools
+# zervelop tools
+
+The Home Screen lists this app as **zervelop**.
 
 A Gh0st OS 0.7 app for the Cardputer Zero, formerly usbeth. The launcher and
-repository are now **USB Tools** and **usbtools**. Its Debian package ID
+repository are now **zervelop tools** and **usbtools**. Its Debian package ID
 remains `usbeth` so a normal upgrade replaces the old launcher and services.
 
 ## USB Ethernet
@@ -10,7 +12,7 @@ Install with `sudo apt install ./usbtools_0.5.0_arm64.deb`. It needs
 `dnsmasq-base` (not the system-wide dnsmasq service) and `openssl`.
 
 Eject any attached Cardputer USB storage, switch to **Slave**, and connect the
-**right-hand USB-C2 port** to the host with a data cable. Open **USB Tools**
+**right-hand USB-C2 port** to the host with a data cable. Open **zervelop tools**
 and turn on **USB Ethernet** using the Cardputer password. You can also
 enable Ethernet in Host mode and then switch to Slave while running. As in
 [Gh0st Keyboard](https://github.com/therezor/CardPuterZeroOS/blob/v0.7.0/crates/gh0st-keyboard/src/link/usb.rs),
@@ -19,7 +21,7 @@ unattached. Other USB gadgets must be off.
 
 - **DHCP server** is in the **Ethernet** menu and defaults to On. It runs only
   while Ethernet is enabled. Turn it off to set the host USB address manually
-  to `172.31.254.1/30` on that interface only. USB Tools remembers that choice.
+  to `172.31.254.1/30` on that interface only. zervelop tools remembers that choice.
   The Cardputer is always `172.31.254.2/30`.
 - **Cable Installer** is independent of DHCP, and needs a trusted signing key.
 - Turning Ethernet off disables both tools. Nothing is enabled at boot.
@@ -63,13 +65,13 @@ or upload listener. It verifies the pinned signature, approved manifest,
 size, SHA-256 and Debian metadata. It refuses downgrades.
 Apps are limited to 32 MiB and must have
 their dependencies already installed. Stop the sender with Ctrl+C. Check the
-USB Tools status for success, or `journalctl -u usbtools-install.service`
+zervelop tools status for success, or `journalctl -u usbtools-install.service`
 on the Cardputer for package-manager errors.
 
-### Update USB Tools itself
+### Update zervelop tools itself
 
 Install 0.4.0 locally once, for example from the SD card. From that version
-on, Pi4 can offer a newer USB Tools build through the same workflow:
+on, Pi4 can offer a newer zervelop tools build through the same workflow:
 
     python3 tools/offer.py --interface YOUR_USB_INTERFACE --key cable-signer.pem \
       --self-update --package usbeth --version NEW_VERSION usbtools_NEW_VERSION_arm64.deb
@@ -77,8 +79,8 @@ on, Pi4 can offer a newer USB Tools build through the same workflow:
 In **Install via USB**, wait for the offer and approve it with the device
 password. The fully verified package is staged before the app acknowledges
 the request. The package upgrade then disconnects Ethernet, DHCP and Cable
-Installer; it does not fetch anything else. Reopen USB Tools to pick up
-the new version and re-enable any tools you need. Equal or older USB Tools
+Installer; it does not fetch anything else. Reopen zervelop tools to pick up
+the new version and re-enable any tools you need. Equal or older zervelop tools
 versions are rejected. No SSH or new listener is required.
 
 ## Build and test

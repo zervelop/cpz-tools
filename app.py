@@ -32,7 +32,7 @@ class UsbEth(g.Page):
         self.close_pending = ""
 
     def title(self):
-        return {"status": "USB Tools", "installer": self.install_title(),
+        return {"status": "zervelop tools", "installer": self.install_title(),
                 "ethernet": "Ethernet", "details": "Connection details"}[self.view]
 
     def install_title(self):
@@ -145,9 +145,9 @@ class UsbEth(g.Page):
             ui.text("Keep the cable connected.")
         elif result == "Installing…":
             ui.heading("Installing")
-            ui.text("The link may disconnect during a USB Tools update.")
+            ui.text("The link may disconnect during a zervelop tools update.")
         elif not self.link:
-            ui.heading("Checking USB Tools")
+            ui.heading("Checking zervelop tools")
         elif not self.link.get("trusted"):
             ui.heading("Trusted key needed")
             ui.text("Set up the host signing key before installing.")
@@ -270,7 +270,7 @@ class UsbEth(g.Page):
             if answer.yes:
                 cx.ask(g.Dialog.device_password(), authorised)
 
-        cx.ask(g.Dialog.confirm("USB Tools", ("Turn off " if on else "Turn on ") + label + "?",
+        cx.ask(g.Dialog.confirm("zervelop tools", ("Turn off " if on else "Turn on ") + label + "?",
                                 yes="Continue"), agreed)
 
     def approve_offer(self, cx, offer):
@@ -294,7 +294,7 @@ class UsbEth(g.Page):
 
         if offer.get("self_update"):
             caption = f"Version {offer['version']}. The cable link will disconnect after download."
-            cx.ask(g.Dialog.confirm("Update USB Tools?", caption, yes="Update"), agreed)
+            cx.ask(g.Dialog.confirm("Update zervelop tools?", caption, yes="Update"), agreed)
         else:
             caption = f"{offer['package']} {offer['version']}"
             cx.ask(g.Dialog.confirm("Install signed app?", caption, yes="Install"), agreed)

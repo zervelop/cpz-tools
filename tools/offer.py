@@ -21,7 +21,7 @@ def main():
     parser.add_argument("--package", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--self-update", action="store_true",
-                        help="offer an ARM64 update to USB Tools itself (Debian name usbeth)")
+                        help="offer an ARM64 update to zervelop tools itself (Debian name usbeth)")
     parser.add_argument("--architecture", choices=("arm64", "all"), default="arm64")
     args = parser.parse_args()
     if (not re.fullmatch(r"[a-z0-9][a-z0-9+.-]{1,79}", args.package)

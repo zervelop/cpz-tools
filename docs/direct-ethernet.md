@@ -42,7 +42,7 @@ There is no automatic selection of an arbitrary Ethernet or Wi-Fi device.
 
 ## Send an app
 
-1. On the Cardputer, open **USB Tools → Install via Ethernet** and enable
+1. On the Cardputer, open **zervelop tools → Install via Ethernet** and enable
    the session. The Cardputer configures only the paired port in a
    private network namespace. It uses `172.31.253.2/30` and leases
    `172.31.253.1/30` to the paired host. No gateway, DNS, IPv6 or forwarding.

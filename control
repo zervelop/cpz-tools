@@ -1,10 +1,10 @@
 Package: usbeth
-Version: 0.6.0
+Version: 0.6.1
 Section: net
 Priority: optional
 Architecture: arm64
 Maintainer: sa3d <361266977+sa3del@users.noreply.github.com>
 Depends: python3 (>= 3.11), libc6, libgcc-s1, kmod, util-linux, procps, iproute2, libnftables1, pamtester, dnsmasq-base, openssl
-Description: USB Tools for Gh0st OS
+Description: zervelop tools for Gh0st OS
  Toggle an isolated USB Ethernet cable and its DHCP service,
  see link status, and approve signed app installs over USB or direct Ethernet.

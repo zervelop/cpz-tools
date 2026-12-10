@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=USB Tools
+Name=zervelop
 Comment=USB Ethernet, DHCP and signed cable installs
 Exec=/usr/share/APPLaunch/bin/usbtools
 Icon=/usr/share/APPLaunch/share/images/usbtools.png

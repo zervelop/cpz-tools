@@ -95,7 +95,7 @@ def verify(folder, key):
                 or type(m["expires"]) is not int or not time.time() < m["expires"] <= time.time() + 86400):
             raise ValueError
     except (ValueError, TypeError, KeyError):
-        raise Invalid("The signed offer is invalid, expired or not marked as a USB Tools update.") from None
+        raise Invalid("The signed offer is invalid, expired or not marked as a zervelop tools update.") from None
     return m
 
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=USB Tools isolated direct Ethernet installer
+Description=zervelop tools isolated direct Ethernet installer
 Conflicts=shutdown.target
 Before=shutdown.target
 
