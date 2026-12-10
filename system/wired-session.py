@@ -181,16 +181,21 @@ def pair_worker():
     except (OSError, subprocess.SubprocessError):
         print("settings", flush=True)
         raise
-    nobody = pwd.getpwnam("nobody")
+    # A port moved into a new namespace is down. Binding AF_PACKET
+    # before raising it leaves a pending ENETDOWN on the socket.
     try:
-        sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
-        sock.bind((iface, 0x0800))
-    except OSError:
-        print("socket", flush=True)
+        command("ip", "link", "set", "dev", iface, "up")
+    except (OSError, subprocess.SubprocessError):
+        print("settings", flush=True)
         raise
-    with sock:
+    nobody = pwd.getpwnam("nobody")
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800)) as sock:
+        try:
+            sock.bind((iface, 0x0800))
+        except OSError:
+            print("socket", flush=True)
+            raise
         with (pairing.PAIR_RUN / "pending").open("w+") as report:
-            command("ip", "link", "set", "dev", iface, "up")
             os.setgroups([])
             os.setgid(nobody.pw_gid)
             os.setuid(nobody.pw_uid)

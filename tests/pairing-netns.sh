@@ -16,26 +16,25 @@ done
 test "$(readlink /proc/"$peer"/ns/net)" != "$(readlink /proc/self/ns/net)"
 ip link add inbound0 type veth peer name outside0
 ip link set outside0 netns "$peer"
-ip link set inbound0 address 02:00:00:00:00:01 up
+ip link set inbound0 address 02:00:00:00:00:01
 nsenter -t "$peer" -n ip link set outside0 address 02:00:00:00:00:02 up
 nsenter -t "$peer" -n ip route add 172.31.253.2/32 dev outside0
-PYTHONPATH="$PWD/system" python3 -B - "$d" <<'PY' &
-import pathlib, socket, sys
-import pairing
-root = pathlib.Path(sys.argv[1])
-with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800)) as sock:
-    sock.bind(("inbound0", 0x0800))
-    (root / "ready").touch()
-    with (root / "result").open("w+") as result:
-        pairing.watch(sock, {"device_mac": "02:00:00:00:00:01"}, result, duration=7)
-PY
+python3 -B - "$d" >"$d/worker.log" <<'PYTEST' &
+import importlib.util, io, json, pathlib, sys
+spec = importlib.util.spec_from_file_location("wired_session", "system/wired-session.py")
+session = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(session)
+session.pairing.PAIR_RUN = pathlib.Path(sys.argv[1])
+sys.stdin = io.StringIO(json.dumps(["inbound0", {"device_mac": "02:00:00:00:00:01"}]))
+session.pair_worker()
+PYTEST
 listener=$!
-for i in {1..50}; do test ! -e "$d/ready" || break; sleep .04; done
-test -e "$d/ready"
+for i in {1..50}; do grep -qx ready "$d/worker.log" && break; sleep .04; done
+grep -qx ready "$d/worker.log"
 nsenter -t "$peer" -n python3 tests/dhcp_client.py outside0 expect-silence 172.31.253
 wait "$listener"
 listener=
-python3 - "$d/result" <<'PY'
+python3 - "$d/pending" <<'PY'
 import json, sys
 with open(sys.argv[1]) as stream:
     candidate = json.load(stream)
