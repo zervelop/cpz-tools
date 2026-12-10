@@ -389,7 +389,7 @@ class UsbEth(g.Page):
 
         icon, detail = "network", ""
         if not self.link:
-            label = "Checking connection…"
+            icon, label = "", "Setting up..."
         elif self.wired and status.get("mode") in ("slave", "unknown"):
             icon, label = "info", "Switch to Host mode"
         elif self.wired and status.get("usb_active"):
@@ -406,17 +406,22 @@ class UsbEth(g.Page):
             else:
                 label = "Pair Ethernet"
         elif not status.get("installer"):
-            label = "Setting up installer…"
+            icon, label = "", "Setting up..."
         elif status.get("phase") != "Connected":
             label = "Connect Ethernet cable" if self.wired else "Connect USB-C (right)"
         else:
-            icon, label = "download", "Waiting for an offer"
+            icon, label = "", "Waiting for updates..."
         detail = detail or self.message or result
         if detail:
             ui.heading(label)
             ui.text(detail)
-        else:
+        elif icon:
             ui.message(icon, label)
+        else:
+            area = ui.area()
+            face = g.Face.BODY
+            x = area.x + (area.w - ui.measure(face, label)) // 2
+            ui.draw_text(face, x, area.y + area.h // 2 + 4, label, ui.color(g.Role.FG))
 
     def open_installer(self, cx, wired=False):
         self.wired = wired
