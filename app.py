@@ -155,14 +155,6 @@ class UsbEth(g.Page):
                 self.install_deadline = 0
                 self.link = {}
                 self.poll(cx)
-                if update["phase"] == "done" and update.get("restart") is True:
-                    self.dialog_open = True
-                    def finish(cx, answer):
-                        self.dialog_open = False
-                        if answer.yes:
-                            cx.quit()
-                    cx.ask(g.Dialog.confirm("Update installed", "Close and reopen zervelop tools to use the new version.",
-                                            yes="Close app", no="Later"), finish)
                 return
         if time.monotonic() >= self.install_deadline:
             self.install_deadline = 0
@@ -255,7 +247,14 @@ class UsbEth(g.Page):
         cx.ask(g.Dialog.confirm("Forget this key?", "Future offers from this computer will ask again.",
                                 yes="Forget", danger=True), agreed)
 
+    def show_close_app(self):
+        return (self.install_state.get("phase") == "done"
+                and self.install_state.get("restart") is True)
+
     def rows(self):
+        if self.view == "installer":
+            return ([(g.Row.link("Close app", icon="power"), lambda cx: cx.quit())]
+                    if self.show_close_app() else [])
         if self.view == "trust":
             return [
                 (g.Row.link("Deny", icon="x", danger=True), lambda cx: self.decide_trust(cx, "deny")),
@@ -382,8 +381,9 @@ class UsbEth(g.Page):
                 ui.progress("Complete", 100)
             else:
                 ui.text(self.install_state.get("result", ""))
-            if self.install_state.get("restart"):
+            if self.show_close_app():
                 ui.note("Reopen zervelop tools to finish.")
+                ui.list(self.list, [row for row, _ in self.rows()])
             return
         if self.install_deadline or result == "Installing…":
             phase = self.install_state.get("phase") or self.link.get("install_phase")
@@ -422,8 +422,20 @@ class UsbEth(g.Page):
         if detail:
             ui.heading(label)
             ui.text(detail)
+        elif icon in ("settings", "refresh-cw"):
+            self.draw_splash(ui, icon, label)
         else:
             ui.message(icon, label)
+
+    @staticmethod
+    def draw_splash(ui, icon, label):
+        # Preserve Gh0st's centred icon, then draw its caption separately:
+        # the stock message widget always uses muted body text.
+        area = ui.area()
+        ui.message(icon, "")
+        face = g.Face.TITLE
+        x = area.x + (area.w - ui.measure(face, label)) // 2
+        ui.draw_text(face, x, area.y + area.h // 2 + 27, label, 0xFFFF)
 
     def open_installer(self, cx, wired=False):
         self.wired = wired
@@ -528,7 +540,7 @@ class UsbEth(g.Page):
         cx.ask(g.Dialog.device_password(), authorised)
 
     def key(self, key, cx):
-        if self.view in ("installer", "trust-key"):
+        if self.view == "trust-key" or (self.view == "installer" and not self.show_close_app()):
             return
         selected = self.list.key(key)
         if selected and selected.kind == g.Action.OPEN and not self.id:

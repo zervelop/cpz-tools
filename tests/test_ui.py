@@ -52,7 +52,7 @@ class Views(unittest.TestCase):
         self.page.link["wired"] = {"paired": False}
         self.assertEqual(self.page.rows()[0][0]._label, "Pair a computer")
 
-    def test_install_progress_survives_missing_helper_and_only_prompts_for_current_attempt(self):
+    def test_install_progress_survives_missing_helper_and_only_offers_close_for_current_attempt(self):
         page = self.page
         page.view, page.install_attempt, page.install_deadline = "installer", "5" * 32, float("inf")
         cx, ui = Mock(in_front=True), Mock()
@@ -75,9 +75,15 @@ class Views(unittest.TestCase):
                 cx.ask.assert_not_called()
                 record("done", restart=True, result="Installed zervelop tools 1.0.0.")
                 issue.assert_not_called()
-                cx.ask.assert_called_once()
+                cx.ask.assert_not_called()
                 cx.quit.assert_not_called()
-                cx.ask.call_args.args[1](cx, Mock(yes=True))
+                ui.reset_mock()
+                page.draw_installer(ui)
+                ui.progress.assert_called_once_with("Complete", 100)
+                self.assertEqual(ui.list.call_args.args[1][0]._label, "Close app")
+                page.list = Mock()
+                page.list.key.return_value = Mock(kind=app.g.Action.OPEN, index=0)
+                page.key(Mock(), cx)
                 cx.quit.assert_called_once()
 
     def test_failed_install_never_prompts_to_restart(self):
@@ -91,6 +97,8 @@ class Views(unittest.TestCase):
                 self.page.refresh(cx)
                 cx.ask.assert_not_called()
                 self.assertEqual(self.page.install_state["phase"], "failed")
+                self.assertEqual(self.page.rows(), [])
+                cx.quit.assert_not_called()
 
     def test_only_actionable_rows_have_icons(self):
         self.page.computers = [{"name": "Pi4", "key": "a" * 64}]
@@ -170,8 +178,16 @@ class Views(unittest.TestCase):
         self.assertEqual(self.page.view, "details")
         cx.redraw.assert_called_once()
 
+    @staticmethod
+    def splash_ui():
+        ui = Mock()
+        ui.area.return_value = Mock(x=0, y=18, w=320, h=132)
+        ui.measure.return_value = 188
+        return ui
+
     def assert_centered_status(self, ui, icon, label):
-        ui.message.assert_called_once_with(icon, label)
+        ui.message.assert_called_once_with(icon, "")
+        ui.draw_text.assert_called_once_with(app.g.Face.TITLE, 66, 111, label, 0xFFFF)
         ui.heading.assert_not_called()
         ui.text.assert_not_called()
 
@@ -184,14 +200,14 @@ class Views(unittest.TestCase):
         ):
             with self.subTest(wired=wired, state=state):
                 self.page.wired, self.page.link = wired, state
-                ui = Mock()
+                ui = self.splash_ui()
                 self.page.draw(ui)
                 self.assert_centered_status(ui, "settings", "Setting up...")
 
     def test_waiting_screen_checks_without_a_button(self):
         self.page.view = "installer"
         self.page.link = {"enabled": True, "installer": True, "trusted": True, "phase": "Connected"}
-        cx, ui = Mock(in_front=True), Mock()
+        cx, ui = Mock(in_front=True), self.splash_ui()
         with patch.object(self.page, "issue") as issue:
             self.page.advance_installer(cx)
             issue.assert_called_once_with(cx, "preview")
@@ -201,7 +217,7 @@ class Views(unittest.TestCase):
     def test_wired_waiting_splash_uses_only_one_status_line(self):
         self.page.view, self.page.wired = "installer", True
         self.page.link = {"wired": {"paired": True, "mode": "host", "installer": True, "phase": "Connected"}}
-        ui = Mock()
+        ui = self.splash_ui()
         self.page.draw(ui)
         self.assert_centered_status(ui, "refresh-cw", "Waiting for updates...")
 
@@ -218,7 +234,7 @@ class Views(unittest.TestCase):
                     page.id, page.action = 42, "wired-preview" if wired else "preview"
                     page.answer = {"ok": False, "error": "zervelop tools is already on this version or newer."}
                     page.job(42, Mock(kind=app.g.JobEvent.DONE, code=1), Mock())
-                    ui = Mock()
+                    ui = self.splash_ui()
                     page.draw(ui)
                     self.assert_centered_status(ui, *(
                         ("refresh-cw", "Waiting for updates...") if prepared
