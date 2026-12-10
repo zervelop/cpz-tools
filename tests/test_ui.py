@@ -170,13 +170,8 @@ class Views(unittest.TestCase):
         self.assertEqual(self.page.view, "details")
         cx.redraw.assert_called_once()
 
-    def mock_status_area(self, ui):
-        ui.area.return_value = Mock(x=4, y=24, w=312, h=136)
-        ui.measure.return_value = 120
-
-    def assert_centered_status(self, ui, label):
-        ui.draw_text.assert_called_once_with(app.g.Face.BODY, 100, 96, label, ui.color.return_value)
-        ui.message.assert_not_called()
+    def assert_centered_status(self, ui, icon, label):
+        ui.message.assert_called_once_with(icon, label)
         ui.heading.assert_not_called()
         ui.text.assert_not_called()
 
@@ -190,9 +185,8 @@ class Views(unittest.TestCase):
             with self.subTest(wired=wired, state=state):
                 self.page.wired, self.page.link = wired, state
                 ui = Mock()
-                self.mock_status_area(ui)
                 self.page.draw(ui)
-                self.assert_centered_status(ui, "Setting up...")
+                self.assert_centered_status(ui, "settings", "Setting up...")
 
     def test_waiting_screen_checks_without_a_button(self):
         self.page.view = "installer"
@@ -201,17 +195,15 @@ class Views(unittest.TestCase):
         with patch.object(self.page, "issue") as issue:
             self.page.advance_installer(cx)
             issue.assert_called_once_with(cx, "preview")
-        self.mock_status_area(ui)
         self.page.draw(ui)
-        self.assert_centered_status(ui, "Waiting for updates...")
+        self.assert_centered_status(ui, "refresh-cw", "Waiting for updates...")
 
     def test_wired_waiting_splash_uses_only_one_status_line(self):
         self.page.view, self.page.wired = "installer", True
         self.page.link = {"wired": {"paired": True, "mode": "host", "installer": True, "phase": "Connected"}}
         ui = Mock()
-        self.mock_status_area(ui)
         self.page.draw(ui)
-        self.assert_centered_status(ui, "Waiting for updates...")
+        self.assert_centered_status(ui, "refresh-cw", "Waiting for updates...")
 
     def test_chimes_once_for_new_offers_only_when_presented(self):
         page = self.page
