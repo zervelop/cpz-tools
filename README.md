@@ -54,7 +54,7 @@ alongside the offer. Omit this option when upgrading an older receiver.
 If the host firewall blocks the port, allow it only on this USB interface
 from `172.31.254.2`, not on LAN/Tailscale.
 
-On the Cardputer, open **Install via USB** and approve enabling any missing
+On the Cardputer, open **USBEth install** and approve enabling any missing
 USB features. Keep the waiting screen open; it checks automatically and
 prompts when a new signed offer arrives. For an unknown computer, compare
 the full fingerprint with the sender, then choose **Deny**, **Allow once**,
@@ -84,7 +84,7 @@ on, Pi4 can offer a newer zervelop tools build through the same workflow:
     python3 tools/offer.py --interface YOUR_USB_INTERFACE --key cable-signer.pem \
       --self-update --package usbeth --version NEW_VERSION usbtools_NEW_VERSION_arm64.deb
 
-In **Install via USB**, wait for the offer and approve it with the device
+In **USBEth install**, wait for the offer and approve it with the device
 password. The fully verified package is staged before the app acknowledges
 the request. The package upgrade then disconnects Ethernet, DHCP and Cable
 Installer; it does not fetch anything else. Reopen zervelop tools to pick up

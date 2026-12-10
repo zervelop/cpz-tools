@@ -17,6 +17,19 @@ INSTALL_STEPS = {
 }
 
 
+def installed_version():
+    try:
+        return (HERE / "version").read_text(encoding="ascii").strip()
+    except OSError:
+        # Running a source checkout in the Gh0st simulator.
+        try:
+            return next((line.removeprefix("Version: ").strip()
+                         for line in (HERE / "control").read_text().splitlines()
+                         if line.startswith("Version: ")), "")
+        except OSError:
+            return ""
+
+
 def size(n):
     for unit in ("B", "KiB", "MiB", "GiB"):
         if n < 1024 or unit == "GiB":
@@ -28,6 +41,7 @@ class UsbEth(g.Page):
     def __init__(self):
         self.list = g.List(stopping=True)
         self.view = "status"
+        self.version = installed_version()
         self.wired = False
         self.link = {}
         self.id = 0
@@ -52,13 +66,13 @@ class UsbEth(g.Page):
 
     def title(self):
         return {"status": "zervelop tools", "installer": self.install_title(),
-                "ethernet": "Ethernet", "details": "Connection details",
+                "ethernet": "USBEth", "details": "Connection details",
                 "trust": "Install from new key?", "trust-key": "Key fingerprint",
                 "pair-review": "Pair computer?", "keys": "Approved computers", "key": "Signing key",
                 "paired-ethernet": "Paired Ethernet computer"}[self.view]
 
     def install_title(self):
-        return "Install via Ethernet" if self.wired else "Install via USB"
+        return "Ethernet install" if self.wired else "USBEth install"
 
     def install_status(self):
         return self.link.get("wired", {}) if self.wired else self.link
@@ -259,11 +273,11 @@ class UsbEth(g.Page):
                  (lambda cx: self.feature(cx, "dhcp", "DHCP server", dhcp_wanted)) if s else None),
             ]
         return [
-            (g.Row.link("Ethernet", value=phase, icon="network"),
-             lambda cx: self.goto(cx, "ethernet")),
-            (g.Row.link("Install via USB", icon="download"), self.open_installer),
-            (g.Row.link("Install via Ethernet", icon="download"),
+            (g.Row.link("USBEth install", icon="download"), self.open_installer),
+            (g.Row.link("Ethernet install", icon="download"),
              lambda cx: self.open_installer(cx, wired=True)),
+            (g.Row.link("USBEth", value=phase, icon="network"),
+             lambda cx: self.goto(cx, "ethernet")),
             (g.Row.link("Approved computers", icon="key"), self.show_keys),
         ]
 
@@ -300,6 +314,10 @@ class UsbEth(g.Page):
         if self.message:
             ui.text(self.message)
         ui.list(self.list, [row for row, _ in self.rows()])
+        if self.view == "status" and self.version:
+            area = ui.area()
+            ui.draw_text(g.Face.SMALL, area.x + 6, area.y + area.h - 5,
+                         f"zervelop tools v{self.version}", ui.color(g.Role.MUTED))
 
     def draw_installer(self, ui):
         status = self.install_status()

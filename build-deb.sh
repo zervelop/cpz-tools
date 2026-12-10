@@ -16,6 +16,8 @@ app="$launch/apps/$launcher"
 doc="$r/usr/share/doc/$pkg"
 install -d "$root/control" "$launch/applications" "$launch/bin" "$launch/share/images" "$app/vendor/gh0st_app" "$doc" dist
 install -m0644 app.py client.py "$app/"
+printf '%s\n' "$ver" > "$app/version"
+chmod 0644 "$app/version"
 install -d "$r/usr/lib/$pkg" "$r/usr/lib/systemd/system" "$r/etc/pam.d" "$r/usr/lib/NetworkManager/conf.d"
 install -m0644 system/usbeth.py system/cable.py system/keys.py system/pairing.py system/wired.py system/wired-session.py system/dhcp.conf "$r/usr/lib/$pkg/"
 install -m0644 system/*.socket system/*.service "$r/usr/lib/systemd/system/"

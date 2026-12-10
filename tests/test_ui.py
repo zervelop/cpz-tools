@@ -50,6 +50,20 @@ class Views(unittest.TestCase):
         self.page.link["wired"] = {"paired": False}
         self.assertEqual(self.page.rows()[0][0]._label, "Pair a computer")
 
+    def test_main_footer_shows_the_packaged_version_at_the_bottom(self):
+        self.page.version = "3.2.1"
+        ui = Mock()
+        ui.area.return_value = app.g.Rect(2, 18, 316, 130)
+        self.page.draw(ui)
+        ui.draw_text.assert_called_once_with(app.g.Face.SMALL, 8, 143,
+                                             "zervelop tools v3.2.1", ui.color.return_value)
+        self.assertLess(next(i for i, call in enumerate(ui.mock_calls) if call[0] == "list"),
+                        next(i for i, call in enumerate(ui.mock_calls) if call[0] == "draw_text"))
+        ui.reset_mock()
+        self.page.view = "details"
+        self.page.draw(ui)
+        ui.draw_text.assert_not_called()
+
     def test_app_title_and_launcher_label(self):
         self.assertEqual(self.page.title(), "zervelop tools")
         desktop = Path(app.__file__).with_name("usbtools.desktop").read_text()
@@ -62,8 +76,8 @@ class Views(unittest.TestCase):
             self.page.link = status
             items = self.page.rows()
             self.assertEqual([row._label for row, _ in items],
-                             ["Ethernet", "Install via USB", "Install via Ethernet", "Approved computers"])
-            self.assertEqual(items[0][0]._value, status.get("phase", "Checking…"))
+                             ["USBEth install", "Ethernet install", "USBEth", "Approved computers"])
+            self.assertEqual(items[2][0]._value, status.get("phase", "Checking…"))
             self.assertTrue(items[0][1])
 
     def test_ethernet_page_groups_switch_and_dhcp(self):
