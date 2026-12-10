@@ -147,7 +147,7 @@ class Views(unittest.TestCase):
         self.page.view, self.page.wired = "installer", True
         self.page.link = {"wired": {"paired": False, "mode": "host"}}
         cx = Mock(in_front=True)
-        with patch.object(self.page, "issue") as issue:
+        with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
             self.page.advance_installer(cx)
             cx.ask.call_args.args[1](cx, Mock(yes=True))
             cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
@@ -155,8 +155,9 @@ class Views(unittest.TestCase):
             issue.reset_mock()
             self.page.link["wired"].update(pairing=True, pair_ticket="abc", peer="02:00:00:00:00:01")
             self.page.advance_installer(cx)
-            self.assertIn("02:00:00:00:00:01", cx.ask.call_args.args[0].line)
-            cx.ask.call_args.args[1](cx, Mock(yes=True))
+            self.assertEqual(self.page.view, "pair-review")
+            self.assertEqual(self.page.rows()[2][0]._value, "02:00:00:00:00:01")
+            self.page.rows()[0][1](cx)
             issue.assert_not_called()
             cx.ask.call_args.args[1](cx, Mock(yes=True, text="fixture"))
             issue.assert_called_once_with(cx, "wired-pair-confirm", password="fixture", ticket="abc")
@@ -169,7 +170,15 @@ class Views(unittest.TestCase):
         with patch.object(app.g, "List", return_value=object()), patch.object(self.page, "issue") as issue:
             self.page.approve_offer(cx, offer)
             self.assertEqual(self.page.view, "trust")
-            self.assertEqual([row._label for row, _ in self.page.rows()], ["Deny", "Allow once", "Always allow"])
+            self.assertEqual([row._label for row, _ in self.page.rows()], ["Deny", "Allow once", "Always allow", "View fingerprint"])
+            ui = Mock()
+            self.page.draw(ui)
+            ui.heading.assert_not_called()
+            ui.text.assert_not_called()
+            ui.list.assert_called_once()
+            self.page.rows()[3][1](cx)
+            self.assertEqual(self.page.view, "trust-key")
+            self.page.back(cx)
             self.page.rows()[0][1](cx)
             self.page.approve_offer(cx, offer)
             self.assertEqual(self.page.view, "installer")

@@ -29,6 +29,7 @@ class UsbEth(g.Page):
         self.setup_asked = False
         self.pair_asked = False
         self.pair_ticket = None
+        self.pair_peer = None
         self.dialog_open = False
         self.seen_offers = set()
         self.denied_keys = set()
@@ -40,7 +41,8 @@ class UsbEth(g.Page):
     def title(self):
         return {"status": "zervelop tools", "installer": self.install_title(),
                 "ethernet": "Ethernet", "details": "Connection details",
-                "trust": "Allow this computer?", "keys": "Approved computers", "key": "Signing key"}[self.view]
+                "trust": "Allow this key?", "trust-key": "Key fingerprint",
+                "pair-review": "Pair computer?", "keys": "Approved computers", "key": "Signing key"}[self.view]
 
     def install_title(self):
         return "Install via Ethernet" if self.wired else "Install via USB"
@@ -153,6 +155,13 @@ class UsbEth(g.Page):
                 (g.Row.link("Deny", icon="close"), lambda cx: self.decide_trust(cx, "deny")),
                 (g.Row.link("Allow once", icon="check"), lambda cx: self.decide_trust(cx, "once")),
                 (g.Row.link("Always allow", icon="key"), lambda cx: self.decide_trust(cx, "always")),
+                (g.Row.link("View fingerprint"), lambda cx: self.goto(cx, "trust-key")),
+            ]
+        if self.view == "pair-review":
+            return [
+                (g.Row.link("Pair computer", icon="check"), self.confirm_pairing),
+                (g.Row.link("Cancel", icon="close"), self.cancel_pairing),
+                (g.Row.info("Wired MAC", self.pair_peer or "—"), None),
             ]
         if self.view == "keys":
             return [(g.Row.link(e["name"], value=e["key"][:8]),
@@ -203,14 +212,13 @@ class UsbEth(g.Page):
         if self.view == "installer":
             self.draw_installer(ui)
             return
-        if self.view == "trust" and self.trust_offer:
+        if self.view == "trust-key" and self.trust_offer:
             offer = self.trust_offer
             ui.heading(offer["computer"])
-            ui.text("Match the sender’s SHA-256:")
-            fingerprint = self.fingerprint(offer["key"])
-            # Explicit short lines keep the fingerprint usable on 320 px.
-            ui.text(fingerprint[:35])
-            ui.text(fingerprint[36:])
+            key = offer["key"]
+            for i in range(0, len(key), 16):
+                ui.text(self.fingerprint(key[i:i+16]))
+            return
         elif self.view == "key" and self.focus_key:
             ui.heading(self.focus_key["name"])
             fingerprint = self.fingerprint(self.focus_key["key"])
@@ -324,22 +332,19 @@ class UsbEth(g.Page):
         ticket = status.get("pair_ticket")
         if ticket and ticket != self.pair_ticket:
             self.pair_ticket = ticket
-            action, title = "wired-pair-confirm", "Pair this computer?"
-            explanation = "Ethernet MAC: " + status["peer"]
-            fields = {"ticket": ticket}
-        elif status.get("pairing") or self.pair_asked:
+            self.pair_peer = status["peer"]
+            self.message = ""
+            self.goto(cx, "pair-review")
             return
-        else:
-            self.pair_asked = True
-            action, title = "wired-pair-start", "Find the wired computer?"
-            explanation = "Use a direct cable, not a router or switch."
-            fields = {}
+        if status.get("pairing") or self.pair_asked:
+            return
+        self.pair_asked = True
         self.dialog_open = True
 
         def authorised(cx, answer):
             self.dialog_open = False
             if answer.yes and self.view == "installer":
-                self.issue(cx, action, password=answer.text, **fields)
+                self.issue(cx, "wired-pair-start", password=answer.text)
             else:
                 self.back(cx)
 
@@ -350,10 +355,26 @@ class UsbEth(g.Page):
                 self.dialog_open = False
                 self.back(cx)
 
-        cx.ask(g.Dialog.confirm(title, explanation, yes="Continue"), agreed)
+        cx.ask(g.Dialog.confirm("Find wired computer?", "Use a direct cable.", yes="Find", no="Cancel"), agreed)
+
+    def cancel_pairing(self, cx):
+        self.goto(cx, "installer")
+        self.back(cx)
+
+    def confirm_pairing(self, cx):
+        ticket = self.pair_ticket
+        self.dialog_open = True
+
+        def authorised(cx, answer):
+            self.dialog_open = False
+            if answer.yes and self.view == "pair-review":
+                self.goto(cx, "installer")
+                self.issue(cx, "wired-pair-confirm", ticket=ticket, password=answer.text)
+
+        cx.ask(g.Dialog.device_password(), authorised)
 
     def key(self, key, cx):
-        if self.view == "installer":
+        if self.view in ("installer", "trust-key"):
             return
         selected = self.list.key(key)
         if selected and selected.kind == g.Action.OPEN and not self.id:
@@ -362,6 +383,12 @@ class UsbEth(g.Page):
                 choices[selected.index][1](cx)
 
     def back(self, cx):
+        if self.view == "trust-key":
+            self.goto(cx, "trust")
+            return False
+        if self.view == "pair-review":
+            self.cancel_pairing(cx)
+            return False
         if self.view == "trust":
             self.decide_trust(cx, "deny")
             return False
